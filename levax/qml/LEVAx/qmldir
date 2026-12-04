@@ -1,0 +1,9 @@
+module LEVAx
+singleton Theme 1.0 Theme.qml
+Main 1.0 Main.qml
+Sidebar 1.0 Sidebar.qml
+NavItem 1.0 NavItem.qml
+Icon 1.0 Icon.qml
+LogoTile 1.0 LogoTile.qml
+HomePage 1.0 HomePage.qml
+SettingsPage 1.0 SettingsPage.qml

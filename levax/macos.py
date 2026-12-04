@@ -1,0 +1,53 @@
+"""macOS-only touches, done with pyobjc."""
+
+from pathlib import Path
+
+import objc
+from AppKit import NSWindowTitleHidden
+from Foundation import NSBundle
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QBrush, QIcon, QImage, QPainter, QPainterPath, QPixmap, QTransform
+
+
+def set_menu_bar_name(name: str) -> None:
+    """Show `name` in the menu bar instead of "Python".
+
+    Only matters when running from source: a packaged app takes its name from
+    Info.plist. Must run before QGuiApplication is created.
+    """
+    bundle = NSBundle.mainBundle()
+    info = bundle.localizedInfoDictionary() or bundle.infoDictionary()
+    if info is not None:
+        info["CFBundleName"] = name
+
+
+def hide_window_title(window) -> None:
+    """Hide the title text in the transparent title bar; keep the traffic lights."""
+    ns_view = objc.objc_object(c_void_p=int(window.winId()))
+    ns_view.window().setTitleVisibility_(NSWindowTitleHidden)
+
+
+def dock_icon(logo_path: Path) -> QIcon:
+    """The logo as a rounded-square Dock icon, sized like other macOS app icons."""
+    canvas = QImage(1024, 1024, QImage.Format.Format_ARGB32_Premultiplied)
+    canvas.fill(Qt.GlobalColor.transparent)
+
+    # Apple's icon grid: an 824 px rounded tile centered on a 1024 px canvas
+    tile = QPainterPath()
+    tile.addRoundedRect(QRectF(100, 100, 824, 824), 185, 185)
+
+    logo = QImage(str(logo_path)).scaled(
+        824, 824,
+        Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+    brush = QBrush(logo)
+    brush.setTransform(QTransform.fromTranslate(512 - logo.width() / 2, 512 - logo.height() / 2))
+
+    painter = QPainter(canvas)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(brush)
+    painter.drawPath(tile)
+    painter.end()
+    return QIcon(QPixmap.fromImage(canvas))
