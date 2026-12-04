@@ -1,0 +1,20 @@
+# LEVAx runtime dependencies (needs Python 3.11+, developed on 3.15)
+
+# UI: Qt 6 with Qt Quick (QML), frameless window, Fluent Design widgets
+PySide6==6.12.1
+PySideSix-Frameless-Window==0.8.2
+PySide6-Fluent-Widgets==1.11.3
+
+# macOS native APIs
+pyobjc==13.1; sys_platform == "darwin"
+
+# Charts and system information
+pyqtgraph==0.14.0
+psutil==7.2.2
+
+# Async networking on the Qt event loop
+qasync==0.28.0
+httpx==0.29.0
+
+# Fuzzy search
+rapidfuzz==3.14.7

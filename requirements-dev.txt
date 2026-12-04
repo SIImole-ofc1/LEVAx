@@ -1,0 +1,8 @@
+# LEVAx development tools (also installs the runtime dependencies)
+-r requirements.txt
+
+# Sampling profiler (on macOS it needs sudo to attach to a process)
+py-spy==0.4.4
+
+# Compiles LEVAx into a standalone app
+Nuitka==4.4.1

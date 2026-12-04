@@ -1,12 +1,24 @@
 # macOS
 .DS_Store
 
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+
 # Dependencies
 node_modules/
 
 # Build output
 dist/
 build/
+
+# Nuitka build output
+*.build/
+*.dist/
+*.onefile-build/
+*.app/
+nuitka-crash-report.xml
 
 # Environment variables and secrets
 .env
