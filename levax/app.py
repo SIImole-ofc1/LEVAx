@@ -7,7 +7,7 @@ from pathlib import Path
 
 import qasync
 from PySide6.QtCore import QUrl, qVersion
-from PySide6.QtGui import QGuiApplication, QIcon
+from PySide6.QtGui import QFontDatabase, QGuiApplication, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 
@@ -20,6 +20,21 @@ APP_NAME = "LEVAx"
 PACKAGE_DIR = Path(__file__).resolve().parent
 QML_IMPORT_DIR = PACKAGE_DIR / "qml"
 LOGO_PATH = PACKAGE_DIR.parent / "assets" / "LOVAxLOGO.png"
+FONT_DIR = PACKAGE_DIR.parent / "assets" / "fonts" / "JetBrainsMono"
+FONT_FAMILY = "JetBrains Mono"
+
+
+def use_bundled_font(app: QGuiApplication) -> None:
+    """Make JetBrains Mono, which ships with LEVAx, the font for all text.
+
+    Must run before the QML loads. The system font stays as a fallback.
+    """
+    for path in sorted(FONT_DIR.glob("*.ttf")):
+        if QFontDatabase.addApplicationFont(str(path)) == -1:
+            print(f"LEVAx: could not load the font {path.name}", file=sys.stderr)
+    font = app.font()
+    font.setFamilies([FONT_FAMILY, *font.families()])
+    app.setFont(font)
 
 
 async def run_app(app: QGuiApplication) -> int:
@@ -62,6 +77,7 @@ def main() -> int:
         app.setWindowIcon(macos.dock_icon(LOGO_PATH))
     else:
         app.setWindowIcon(QIcon(str(LOGO_PATH)))
+    use_bundled_font(app)
 
     # Run Qt and asyncio on one event loop, so async code (httpx, etc.) can
     # update the UI directly.
