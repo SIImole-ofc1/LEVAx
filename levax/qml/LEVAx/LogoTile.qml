@@ -2,9 +2,10 @@ import QtQuick
 import LEVAx
 
 // The LEVAx logo on a rounded black tile. The logo's own background is
-// black, so it blends into the tile. Only the middle of the logo is shown,
-// so the star stays readable at small sizes, and the visible square is inset
-// so its corners stay inside the tile's rounded ones.
+// black, so it blends into the tile. The logo is drawn larger than the tile,
+// so its star stays readable at small sizes, and is clipped to a centred
+// square whose corners stay clear of the tile's rounded corners and outline
+// (checked at the sizes used, 28 px and up).
 Rectangle {
     id: tile
 
@@ -20,13 +21,13 @@ Rectangle {
 
     Item {
         anchors.centerIn: parent
-        width: tile.size * 0.86
+        width: tile.size * 0.76
         height: width
         clip: true
 
         Image {
             anchors.centerIn: parent
-            width: parent.width / 0.75  // show the middle 75% of the logo
+            width: tile.size * 1.15  // the star (middle 60% of the logo) spans about 70% of the tile
             height: width
             source: tile.source
             sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
