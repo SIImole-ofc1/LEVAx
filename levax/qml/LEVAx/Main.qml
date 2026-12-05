@@ -2,14 +2,35 @@ import QtQuick
 import QtQuick.Layouts
 import LEVAx
 
-// The main window: the page list on the left, the current page on the right.
+// The main window: the sidebar on the left, the current page on the right.
 // On macOS the content reaches under a transparent title bar, and the native
 // traffic-light buttons sit on top of the sidebar.
 Window {
     id: window
 
     required property url logoSource
-    required property var appInfo  // version, Qt and Python versions (set from Python)
+    required property var appInfo    // version, Qt and Python versions (set from Python)
+    required property var chatStore  // chats.ChatStore (set from Python)
+
+    readonly property list<string> pages: ["chat", "projects", "design", "plugins", "settings"]
+
+    function newChat() {
+        chatStore.newChat()
+        sidebar.currentPage = "chat"
+        chatPage.focusComposer()
+    }
+
+    function openChat(chatId) {
+        chatStore.openChat(chatId)
+        sidebar.currentPage = "chat"
+    }
+
+    function confirmDelete(chatId, title) {
+        deleteDialog.chatId = chatId
+        deleteDialog.message = "“" + title + "” and its messages will be deleted. "
+                               + "This can't be undone."
+        deleteDialog.open()
+    }
 
     width: 1100
     height: 720
@@ -22,8 +43,16 @@ Window {
            : Qt.Window
 
     Shortcut {
+        sequences: [StandardKey.New]  // ⌘N on macOS
+        onActivated: window.newChat()
+    }
+    Shortcut {
+        sequence: "Ctrl+K"  // ⌘K on macOS
+        onActivated: searchPopup.open()
+    }
+    Shortcut {
         sequences: [StandardKey.Preferences]  // ⌘, on macOS
-        onActivated: sidebar.currentIndex = 1
+        onActivated: sidebar.currentPage = "settings"
     }
 
     Item {
@@ -37,7 +66,7 @@ Window {
         // and double-clicking it zooms the window.
         Item {
             anchors { left: parent.left; right: parent.right; top: parent.top }
-            height: root.titleBarHeight + 48
+            height: root.titleBarHeight + 40
 
             DragHandler {
                 target: null
@@ -54,7 +83,10 @@ Window {
             objectName: "sidebar"
             anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
             topInset: root.titleBarHeight
-            logoSource: window.logoSource
+            chatStore: window.chatStore
+            onNewChatRequested: window.newChat()
+            onSearchRequested: searchPopup.open()
+            onDeleteRequested: (chatId, title) => window.confirmDelete(chatId, title)
         }
 
         // Page area: a lighter layer with a rounded top-left corner (Fluent
@@ -75,17 +107,55 @@ Window {
             topLeftRadius: 8
 
             StackLayout {
-                anchors { fill: parent; margins: 36 }
-                currentIndex: sidebar.currentIndex
+                anchors { fill: parent; leftMargin: 1; topMargin: 1 }  // inside the border
+                currentIndex: window.pages.indexOf(sidebar.currentPage)
 
-                HomePage {
-                    logoSource: window.logoSource
-                    appInfo: window.appInfo
+                ChatPage {
+                    id: chatPage
+                    chatStore: window.chatStore
+                }
+                PlaceholderPage {
+                    title: "Projects"
+                    iconPath: Icons.projects
+                    heading: "No projects yet"
+                    description: "Projects will group related chats and files."
+                }
+                PlaceholderPage {
+                    title: "Design"
+                    iconPath: Icons.design
+                    heading: "No designs yet"
+                    description: "Designs you make will appear here."
+                }
+                PlaceholderPage {
+                    title: "Plugins"
+                    iconPath: Icons.plugins
+                    heading: "No plugins installed"
+                    description: "Plugins will add new tools to LEVAx."
                 }
                 SettingsPage {
+                    logoSource: window.logoSource
                     appInfo: window.appInfo
                 }
             }
         }
+    }
+
+    SearchPopup {
+        id: searchPopup
+        objectName: "searchPopup"
+        chatStore: window.chatStore
+        onChatChosen: chatId => window.openChat(chatId)
+    }
+
+    ConfirmDialog {
+        id: deleteDialog
+        objectName: "deleteDialog"
+
+        property string chatId
+
+        heading: "Delete chat?"
+        confirmText: "Delete"
+        destructive: true
+        onConfirmed: window.chatStore.deleteChat(chatId)
     }
 }

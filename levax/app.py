@@ -12,6 +12,7 @@ from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
 
 from levax import __version__
+from levax.chats import ChatStore, default_chat_file
 
 if sys.platform == "darwin":
     from levax import macos
@@ -21,24 +22,22 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 QML_IMPORT_DIR = PACKAGE_DIR / "qml"
 LOGO_PATH = PACKAGE_DIR.parent / "assets" / "LOVAxLOGO.png"
 FONT_DIR = PACKAGE_DIR.parent / "assets" / "fonts" / "JetBrainsMono"
-FONT_FAMILY = "JetBrains Mono"
 
 
-def use_bundled_font(app: QGuiApplication) -> None:
-    """Make JetBrains Mono, which ships with LEVAx, the font for all text.
+def load_bundled_fonts() -> None:
+    """Make JetBrains Mono, which ships with LEVAx, available to the QML.
 
-    Must run before the QML loads. The system font stays as a fallback.
+    Must run before the QML loads. Theme.qml uses it unless the user picks
+    the system font in Settings, so the app font stays the system font.
     """
     for path in sorted(FONT_DIR.glob("*.ttf")):
         if QFontDatabase.addApplicationFont(str(path)) == -1:
             print(f"LEVAx: could not load the font {path.name}", file=sys.stderr)
-    font = app.font()
-    font.setFamilies([FONT_FAMILY, *font.families()])
-    app.setFont(font)
 
 
 async def run_app(app: QGuiApplication) -> int:
     """Show the main window, then wait until the app quits."""
+    chat_store = ChatStore(default_chat_file(), parent=app)
     engine = QQmlApplicationEngine()
     engine.addImportPath(str(QML_IMPORT_DIR))
     engine.setInitialProperties({
@@ -48,6 +47,7 @@ async def run_app(app: QGuiApplication) -> int:
             "qt": qVersion(),
             "python": platform.python_version(),
         },
+        "chatStore": chat_store,
     })
     engine.loadFromModule("LEVAx", "Main")
     if not engine.rootObjects():
@@ -77,7 +77,7 @@ def main() -> int:
         app.setWindowIcon(macos.dock_icon(LOGO_PATH))
     else:
         app.setWindowIcon(QIcon(str(LOGO_PATH)))
-    use_bundled_font(app)
+    load_bundled_fonts()
 
     # Run Qt and asyncio on one event loop, so async code (httpx, etc.) can
     # update the UI directly.

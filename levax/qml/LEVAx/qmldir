@@ -1,9 +1,21 @@
 module LEVAx
 singleton Theme 1.0 Theme.qml
+singleton Icons 1.0 Icons.qml
 Main 1.0 Main.qml
 Sidebar 1.0 Sidebar.qml
 NavItem 1.0 NavItem.qml
+ChatItem 1.0 ChatItem.qml
+ChatMenu 1.0 ChatMenu.qml
+ChatPage 1.0 ChatPage.qml
+Composer 1.0 Composer.qml
+SearchPopup 1.0 SearchPopup.qml
+ConfirmDialog 1.0 ConfirmDialog.qml
+PlaceholderPage 1.0 PlaceholderPage.qml
+SettingsPage 1.0 SettingsPage.qml
+ChoiceButtons 1.0 ChoiceButtons.qml
+UiButton 1.0 UiButton.qml
+IconButton 1.0 IconButton.qml
+ThinScrollBar 1.0 ThinScrollBar.qml
+UiText 1.0 UiText.qml
 Icon 1.0 Icon.qml
 LogoTile 1.0 LogoTile.qml
-HomePage 1.0 HomePage.qml
-SettingsPage 1.0 SettingsPage.qml

@@ -17,7 +17,7 @@ Rectangle {
     radius: size * 0.225
     color: "#000000"
     border.width: Theme.dark ? 1 : 0  // keeps the edge visible on a dark background
-    border.color: "#26ffffff"
+    border.color: Theme.highContrast ? "#ffffff" : "#26ffffff"
 
     Item {
         anchors.centerIn: parent

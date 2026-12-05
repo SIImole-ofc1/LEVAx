@@ -1,57 +1,67 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import LEVAx
 
-// Settings: the app theme, and version information.
+// Settings: the theme and font, and version information.
 Item {
     id: page
 
+    required property url logoSource
     required property var appInfo
 
-    readonly property var themeModes: ["system", "light", "dark"]
+    readonly property list<string> themeModes: ["system", "light", "dark", "contrast"]
+    readonly property list<string> fontChoices: ["custom", "system"]
 
-    component SectionHeader: Text {
+    component SectionHeader: UiText {
         Layout.bottomMargin: 4
-        color: Theme.textPrimary
-        font.pixelSize: 14
         font.weight: Font.DemiBold
     }
 
-    // A row in Fluent settings style: title and description on the left,
-    // an optional control on the right.
+    // A row in Fluent settings style: title and description on the left, a
+    // control on the right, or below them when the window is narrow.
     component SettingsCard: Rectangle {
         id: card
 
         property string title
         property string description
         default property alias control: controlArea.data
+        readonly property bool stacked: width < controlArea.implicitWidth + 300
 
         Layout.fillWidth: true
-        implicitHeight: 68
+        implicitHeight: Math.max(68, grid.implicitHeight + 28)
         radius: 6
         color: Theme.cardBackground
         border.color: Theme.cardBorder
 
-        RowLayout {
-            anchors { fill: parent; leftMargin: 20; rightMargin: 16 }
-            spacing: 16
+        GridLayout {
+            id: grid
+            anchors {
+                left: parent.left
+                right: parent.right
+                verticalCenter: parent.verticalCenter
+                leftMargin: 20
+                rightMargin: 16
+            }
+            columns: card.stacked ? 1 : 2
+            columnSpacing: 16
+            rowSpacing: 12
 
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 2
 
-                Text {
+                UiText {
+                    Layout.fillWidth: true
                     text: card.title
-                    color: Theme.textPrimary
-                    font.pixelSize: 14
+                    wrapMode: Text.Wrap
                 }
-                Text {
+                UiText {
                     Layout.fillWidth: true
                     text: card.description
                     color: Theme.textSecondary
                     font.pixelSize: 12
-                    elide: Text.ElideRight
+                    wrapMode: Text.Wrap
                 }
             }
 
@@ -63,38 +73,92 @@ Item {
         }
     }
 
-    ColumnLayout {
-        anchors { left: parent.left; right: parent.right; top: parent.top }
-        spacing: 4
+    Flickable {
+        id: flick
+        anchors.fill: parent
+        contentHeight: column.implicitHeight + 72
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+        T.ScrollBar.vertical: ThinScrollBar { }
 
-        Text {
-            Layout.bottomMargin: 24
-            text: "Settings"
-            color: Theme.textPrimary
-            font.pixelSize: 28
-            font.weight: Font.DemiBold
-        }
+        ColumnLayout {
+            id: column
+            x: 36
+            y: 36
+            width: flick.width - 72
+            spacing: 4
 
-        SectionHeader { text: "Appearance" }
-        SettingsCard {
-            title: "App theme"
-            description: "Use the system setting, or always light or dark"
-
-            ComboBox {
-                objectName: "themeChoice"
-                model: ["System", "Light", "Dark"]
-                currentIndex: page.themeModes.indexOf(Theme.mode)
-                onActivated: index => Theme.setMode(page.themeModes[index])
+            UiText {
+                Layout.bottomMargin: 24
+                text: "Settings"
+                font.pixelSize: 28
+                font.weight: Font.DemiBold
             }
-        }
 
-        SectionHeader {
-            Layout.topMargin: 24
-            text: "About"
-        }
-        SettingsCard {
-            title: "LEVAx " + page.appInfo.version
-            description: "Qt " + page.appInfo.qt + " · Python " + page.appInfo.python
+            SectionHeader { text: "Appearance" }
+            SettingsCard {
+                title: "App theme"
+                description: "System follows your computer's light or dark setting"
+
+                ChoiceButtons {
+                    objectName: "themeChoice"
+                    Accessible.name: "App theme"
+                    options: ["System", "Light", "Dark", "High contrast"]
+                    currentIndex: page.themeModes.indexOf(Theme.mode)
+                    onActivated: index => Theme.setMode(page.themeModes[index])
+                }
+            }
+            SettingsCard {
+                title: "Font"
+                description: "LEVAx is the font that comes with the app; System uses your computer's font"
+
+                ChoiceButtons {
+                    objectName: "fontChoice"
+                    Accessible.name: "Font"
+                    options: ["LEVAx", "System"]
+                    currentIndex: page.fontChoices.indexOf(Theme.fontChoice)
+                    onActivated: index => Theme.setFontChoice(page.fontChoices[index])
+                }
+            }
+
+            SectionHeader {
+                Layout.topMargin: 24
+                text: "About"
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 68
+                radius: 6
+                color: Theme.cardBackground
+                border.color: Theme.cardBorder
+
+                RowLayout {
+                    anchors { fill: parent; leftMargin: 16; rightMargin: 16 }
+                    spacing: 14
+
+                    LogoTile {
+                        source: page.logoSource
+                        size: 36
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+
+                        UiText {
+                            Layout.fillWidth: true
+                            text: "LEVAx " + page.appInfo.version
+                            elide: Text.ElideRight
+                        }
+                        UiText {
+                            Layout.fillWidth: true
+                            text: "Qt " + page.appInfo.qt + " · Python " + page.appInfo.python
+                            color: Theme.textSecondary
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+            }
         }
     }
 }
