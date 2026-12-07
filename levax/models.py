@@ -42,7 +42,9 @@ from levax.chats import ListModel
 # id (as Ollama names it), name, what it's for ("chat", "code" or
 # "search"), download size in bytes (as Ollama's library gave it in
 # December 2026), and whether it sees images (it can read pictures attached
-# to a message). Each kind smallest first. Where Ollama has an MLX build of
+# to a message: checked on 7 December 2026 against the build a Mac downloads,
+# for a projector or, in an MLX build, picture weights). Each kind smallest
+# first. Where Ollama has an MLX build of
 # a model as well, it downloads that one on Apple silicon (it runs those
 # faster there), so the size is the MLX build's.
 CATALOG = [
@@ -65,7 +67,7 @@ CATALOG = [
     ("gemma4:31b", "Gemma 4 31B", "chat", 19_424_434_468, True),
     ("qwen3.5:35b", "Qwen3.5 35B", "chat", 21_909_193_959, True),
     ("gpt-oss:120b", "gpt-oss 120B", "chat", 65_369_819_583, False),
-    ("qwen3.5:122b", "Qwen3.5 122B", "chat", 81_370_036_360, False),
+    ("qwen3.5:122b", "Qwen3.5 122B", "chat", 81_370_036_360, True),
     # Made for code: they write, explain and fix it, and are weak at the rest
     ("qwen2.5-coder:0.5b", "Qwen2.5-Coder 0.5B", "code", 397_821_026, False),
     ("deepseek-coder:1.3b", "DeepSeek Coder 1.3B", "code", 776_080_356, False),
@@ -74,7 +76,7 @@ CATALOG = [
     ("deepseek-coder:6.7b", "DeepSeek Coder 6.7B", "code", 3_827_834_020, False),
     ("qwen2.5-coder:7b", "Qwen2.5-Coder 7B", "code", 4_683_087_074, False),
     ("qwen2.5-coder:14b", "Qwen2.5-Coder 14B", "code", 8_988_123_810, False),
-    ("devstral-small-2:24b", "Devstral Small 2 24B", "code", 15_177_373_679, False),
+    ("devstral-small-2:24b", "Devstral Small 2 24B", "code", 15_177_373_679, True),
     ("qwen3-coder:30b", "Qwen3-Coder 30B", "code", 18_556_700_222, False),
     ("qwen3-embedding:0.6b", "Qwen3 Embedding 0.6B", "search", 639_150_858, False),
 ]
@@ -129,9 +131,8 @@ RECOMMENDED_VISION = ["qwen3-vl:4b-instruct", "qwen3-vl:2b-instruct"]
 # Suggested as well on every Mac it runs on comfortably: small and quick,
 # for questions about pictures
 RECOMMENDED_PICTURES = "moondream:latest"
-# Made to read pictures and documents, and weak at the rest: asked anything
-# else, they make things up and go round in circles. A message without a
-# picture goes to another model (assistant.py).
+# Made to read pictures and documents, and weak at the rest. They don't get
+# the Mac control tools, which only confuse them (assistant.py).
 PICTURE_MODELS = ("moondream", "granite3.2-vision")
 # The model to suggest for Code mode: the first of these that runs
 # comfortably, with room to spare for the code editor and the browser
@@ -535,24 +536,6 @@ class ModelManager(QObject):
         """Whether the model is made only to read pictures (Moondream,
         Granite Vision)."""
         return model_id.lower().startswith(PICTURE_MODELS)
-
-    def text_models(self, model_id: str) -> list[str]:
-        """Downloaded chat models that could answer in model_id's place a
-        message without a picture, best first: the one recommended for this
-        Mac; the biggest that leave room for other apps; the rest that fit,
-        smallest first. Then, for want of those, the models for code: they
-        know far more than a model for pictures."""
-        def ordered(purpose: str) -> list[str]:
-            own = [model["modelId"] for model in self._picker if model["purpose"] == purpose
-                   and model["modelId"] != model_id and not self.for_pictures(model["modelId"])]
-            size = {id_: self._found.get(id_, 0) for id_ in own}
-            best = [self._recommended_chat] if self._recommended_chat in own else []
-            roomy = sorted((id_ for id_ in own if comfortable(size[id_], self._memory)),
-                           key=lambda id_: size[id_], reverse=True)
-            fitting = sorted((id_ for id_ in own if fit(size[id_], self._memory) == "fits"),
-                             key=lambda id_: size[id_])
-            return best + roomy + fitting
-        return list(dict.fromkeys(ordered("chat") + ordered("code")))
 
     @Slot(str)
     def choose(self, model_id: str) -> None:

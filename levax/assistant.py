@@ -214,8 +214,7 @@ class Assistant(QObject):
 
     @Property(str, notify=changed)
     def model(self):
-        """The model writing the reply: the one chosen, or, for a message
-        without a picture to a model that only reads pictures, a chat model."""
+        """The model writing the reply."""
         return self._model
 
     @Property(str, notify=changed)
@@ -272,19 +271,6 @@ class Assistant(QObject):
         try:
             address = await self._models.engine_address()
             capabilities = await self._models.capabilities(model)
-            # Moondream and Granite Vision only know pictures: asked anything
-            # else, they make things up. A message without a picture goes to
-            # a chat model, or else to one for code.
-            if self._for_pictures(model) and not self._latest_has_picture(chat_id):
-                for other in self._models.text_models(model):
-                    other_capabilities = await self._models.capabilities(other)
-                    if not self._for_pictures(other):
-                        log(f"{model} only reads pictures; {other} answers a message without one")
-                        model, capabilities = other, other_capabilities
-                        break
-            if model != self._model:
-                self._model = model
-                self.changed.emit()
             sees = "vision" in capabilities if capabilities else self._models.sees_images(model)
             system = (CODE_SYSTEM if code else SYSTEM) + (SEES_IMAGES if sees else NO_IMAGES) + (SPOKEN if spoken else "")
             personality = self._personality.strip()
@@ -292,8 +278,8 @@ class Assistant(QObject):
                 system = PERSONALITY.format(personality) + system
             tools = []
             # Mac control, in Chat mode: in Code mode, models write code for it
-            # instead. Not for a model made for pictures: the tools only
-            # confuse it, and what it is asked to do goes to another model.
+            # instead. Not for a model made for pictures (Moondream, Granite
+            # Vision): the tools only confuse it.
             if (not code and self._computer is not None and self._computer.on
                     and capabilities and "tools" in capabilities and not self._for_pictures(model)):
                 tools = self._computer.tools
@@ -452,12 +438,6 @@ class Assistant(QObject):
         """Whether the model is made only to read pictures: Moondream,
         Granite Vision, or one whose template has room only for a question."""
         return self._models.for_pictures(model) or bool(prompt_only(self._models.template(model)))
-
-    def _latest_has_picture(self, chat_id: str) -> bool:
-        """Whether the user's latest message in the chat has a picture."""
-        latest = next((message for message in reversed(self._chats.history(chat_id))
-                       if message["role"] == "user"), None)
-        return latest is not None and any(file["image"] for file in latest["files"])
 
     def _answered(self) -> bool:
         """Whether the reply has something: text (shown or about to be) or
