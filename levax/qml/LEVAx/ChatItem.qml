@@ -13,6 +13,8 @@ Item {
     required property string projectId
     required property string projectColor
     property bool selected: false
+    property bool drawSelection: true  // false: a RubberHighlight draws it
+    property ListView ownerList: null  // the ChatList it is in
     property bool menuOpen: false  // its menu is showing
     signal clicked()
     // Asks for the chat's menu at (x, y) in this item
@@ -29,6 +31,17 @@ Item {
 
     implicitHeight: 32
     activeFocusOnTab: true
+    // Pressed, it sinks in a little (a transform: the list animates scale
+    // as rows come in)
+    property real pressScale: (area.pressedButtons & Qt.LeftButton) && !selected ? 0.97 : 1
+    transform: Scale {
+        origin.x: item.width / 2
+        origin.y: item.height / 2
+        xScale: item.pressScale
+        yScale: item.pressScale
+    }
+
+    Behavior on pressScale { NumberAnimation { duration: Theme.press; easing.type: Easing.OutCubic } }
 
     Accessible.role: Accessible.Button
     Accessible.name: displayTitle
@@ -48,7 +61,7 @@ Item {
         anchors.fill: parent
         radius: 6
         color: area.pressedButtons & Qt.LeftButton ? Theme.itemPressed
-             : item.selected ? Theme.itemSelected
+             : item.selected ? (item.drawSelection ? Theme.itemSelected : Qt.alpha(Theme.itemHover, 0))
              : hover.hovered || item.menuOpen ? Theme.itemHover
              : Qt.alpha(Theme.itemHover, 0)  // fades in from clear, not from black
         border.width: item.activeFocus ? 2 : (hover.hovered || item.menuOpen) && !item.selected ? 1 : 0

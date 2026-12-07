@@ -4,12 +4,15 @@ import LEVAx
 
 // Chats in a list as tall as its contents, to put in a scrolling page or
 // the sidebar. New chats fade in, the others slide out of the way, and the
-// list folds away when collapsed.
+// list folds away when collapsed. With rubberSelection, the open chat's
+// background is a RubberHighlight's, and selectedItem says which row it is.
 ListView {
     id: list
 
     required property var main  // Main.qml: opens chats and their menu
     property bool collapsed: false
+    property bool rubberSelection: false
+    property Item selectedItem: null  // the open chat's row, if it is here
 
     implicitHeight: collapsed ? 0 : contentHeight
     height: implicitHeight
@@ -43,7 +46,23 @@ ListView {
         id: row
         width: list.width
         selected: list.main.isChatOpen(chatId)
+        drawSelection: !list.rubberSelection
+        ownerList: list
         menuOpen: list.main.chatMenuChatId === chatId
+        onSelectedChanged: {
+            if (selected)
+                list.selectedItem = row
+            else if (list.selectedItem === row)
+                list.selectedItem = null
+        }
+        Component.onCompleted: {
+            if (selected)
+                list.selectedItem = row
+        }
+        Component.onDestruction: {
+            if (list.selectedItem === row)
+                list.selectedItem = null
+        }
         onClicked: list.main.openChat(chatId)
         onMenuRequested: (x, y, fromKeyboard) => list.main.showChatMenu(row, x, y, fromKeyboard, {
             chatId: row.chatId, title: row.title, pinned: row.pinned, projectId: row.projectId

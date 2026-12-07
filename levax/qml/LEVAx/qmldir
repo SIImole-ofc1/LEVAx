@@ -38,6 +38,8 @@ UiTextArea 1.0 UiTextArea.qml
 UiCheckBox 1.0 UiCheckBox.qml
 UiSwitch 1.0 UiSwitch.qml
 ChoiceButtons 1.0 ChoiceButtons.qml
+RubberHighlight 1.0 RubberHighlight.qml
+ThinkingLattice 1.0 ThinkingLattice.qml
 UiButton 1.0 UiButton.qml
 IconButton 1.0 IconButton.qml
 ThinScrollBar 1.0 ThinScrollBar.qml

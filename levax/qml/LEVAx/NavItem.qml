@@ -3,6 +3,8 @@ import LEVAx
 
 // One entry in the sidebar, styled like a Fluent NavigationView item. An
 // action, such as New chat, can show its icon on an accent-coloured circle.
+// Pressed, it sinks in a little. Where a RubberHighlight draws the
+// selection, drawSelection is false.
 Item {
     id: item
 
@@ -11,12 +13,23 @@ Item {
     property string hint  // a keyboard shortcut, shown under the pointer
     property bool selected: false
     property bool accentIcon: false
+    property bool drawSelection: true  // false: a RubberHighlight draws it
     signal clicked()
 
     readonly property color contentColor: selected ? Theme.selectedText : Theme.textPrimary
 
     implicitHeight: 36
     activeFocusOnTab: true
+    // Pressed, it sinks in a little (a transform: lists animate scale)
+    property real pressScale: area.pressed && !selected ? 0.97 : 1
+    transform: Scale {
+        origin.x: item.width / 2
+        origin.y: item.height / 2
+        xScale: item.pressScale
+        yScale: item.pressScale
+    }
+
+    Behavior on pressScale { NumberAnimation { duration: Theme.press; easing.type: Easing.OutCubic } }
 
     Accessible.role: Accessible.Button
     Accessible.name: text
@@ -33,7 +46,7 @@ Item {
         anchors.fill: parent
         radius: 6
         color: area.pressed ? Theme.itemPressed
-             : item.selected ? Theme.itemSelected
+             : item.selected ? (item.drawSelection ? Theme.itemSelected : Qt.alpha(Theme.itemHover, 0))
              : hover.hovered ? Theme.itemHover
              : Qt.alpha(Theme.itemHover, 0)  // fades in from clear, not from black
         Behavior on color { ColorAnimation { duration: Theme.quick } }
@@ -49,7 +62,7 @@ Item {
         height: 16
         radius: 1.5
         color: Theme.accent
-        visible: item.selected && !Theme.highContrast
+        visible: item.selected && item.drawSelection && !Theme.highContrast
     }
 
     Rectangle {

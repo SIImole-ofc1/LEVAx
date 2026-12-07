@@ -39,7 +39,22 @@ Item {
         property bool chatsCollapsed: false
     }
 
+    // The open page's background, Projects or Plugins: when the page
+    // changes, it moves like rubber
+    RubberHighlight {
+        objectName: "navHighlight"
+        x: column.x
+        y: column.y
+        width: column.width
+        height: column.height
+        marker: true
+        selected: projectsButton.selected ? projectsButton : pluginsButton.selected ? pluginsButton : null
+        targetStart: current ? current.y : 0
+        targetLength: current ? current.height : 0
+    }
+
     ColumnLayout {
+        id: column
         anchors {
             top: parent.top
             bottom: parent.bottom
@@ -125,11 +140,13 @@ Item {
             onClicked: sidebar.main.openSearch()
         }
         NavItem {
+            id: projectsButton
             objectName: "projectsButton"
             Layout.fillWidth: true
             text: qsTrId("projects")
             iconPath: Icons.projects
             selected: sidebar.currentPage === "projects"
+            drawSelection: false
             onClicked: sidebar.main.showProjects()
         }
         // Into Code mode, and in it, back to chats
@@ -142,11 +159,13 @@ Item {
             onClicked: sidebar.main.setMode(sidebar.codeMode ? "chat" : "code")
         }
         NavItem {
+            id: pluginsButton
             objectName: "pluginsButton"
             Layout.fillWidth: true
             text: qsTrId("plugins")
             iconPath: Icons.plugins
             selected: sidebar.currentPage === "plugins"
+            drawSelection: false
             onClicked: sidebar.main.showPage("plugins")
         }
 
@@ -161,6 +180,20 @@ Item {
             clip: true
             boundsBehavior: Flickable.OvershootBounds  // springs back at the ends, as on macOS
             T.ScrollBar.vertical: ThinScrollBar { }
+
+            // The open chat's background, under the rows: when another chat
+            // opens, it moves there like rubber
+            RubberHighlight {
+                objectName: "chatHighlight"
+                width: listColumn.width
+                height: listColumn.height
+                selected: !saved.pinnedCollapsed && pinnedList.selectedItem ? pinnedList.selectedItem
+                        : !saved.chatsCollapsed && chatList.selectedItem ? chatList.selectedItem : null
+                readonly property ChatItem row: current as ChatItem
+                targetStart: row && row.ownerList
+                             ? listColumn.y + row.ownerList.y + row.y - row.ownerList.contentY : 0
+                targetLength: current ? current.height : 0
+            }
 
             Column {
                 id: listColumn
@@ -182,6 +215,7 @@ Item {
                     main: sidebar.main
                     model: sidebar.chatStore.pinnedChats
                     collapsed: saved.pinnedCollapsed
+                    rubberSelection: true
                 }
                 Hint {
                     width: parent.width
@@ -206,6 +240,7 @@ Item {
                     main: sidebar.main
                     model: sidebar.chatStore.recentChats
                     collapsed: saved.chatsCollapsed
+                    rubberSelection: true
                 }
                 Hint {
                     width: parent.width

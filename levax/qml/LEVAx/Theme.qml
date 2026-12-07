@@ -48,6 +48,7 @@ QtObject {
     // (yellow, green, the high contrast cyan), white on the others
     readonly property color accentText: luminance(accent) > 0.4 ? "#000000" : "#ffffff"
     readonly property color danger: pick("#c42b1c", "#ff99a4", "#ff6b6b")
+    readonly property color success: pick("#1e8a4c", "#5cc98a", "#66ff9e")  // something went well, such as a check
     readonly property color dangerText: pick("#ffffff", "#000000", "#000000")
     // A main button that can't be used yet, such as Send with nothing written
     readonly property color fillDisabled: pick("#14000000", "#1fffffff", "#000000")

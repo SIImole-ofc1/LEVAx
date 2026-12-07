@@ -29,15 +29,11 @@ Item {
     readonly property string chosenModel: codeMode ? models.codeModel : models.currentModel
     // The time now, while LEVAx thinks, to count how long it does
     property real now: 0
-
-    // A time in whole seconds, as "4 s" or "1 min 5 s"
-    function duration(seconds) {
-        return seconds < 60 ? qsTrId("duration-seconds").arg(seconds)
-                            : qsTrId("duration-minutes").arg(Math.floor(seconds / 60)).arg(seconds % 60)
-    }
+    // When the latest reply ended, to say how long it took to fail
+    property real endedAt: 0
 
     Timer {
-        interval: 250
+        interval: 100  // the stopwatch shows tenths of a second
         repeat: true
         triggeredOnStart: true
         running: page.replying && page.assistant.thinking
@@ -45,6 +41,10 @@ Item {
     }
     // LEVAx is replying in this chat
     readonly property bool replying: assistant.busy && assistant.chatId === chatId && chatId !== ""
+    Connections {
+        target: page.assistant
+        function onFinished() { page.endedAt = Date.now() }
+    }
     property bool voiceActive: false
     // How much of the chat's bottom voice mode covers: the messages run on
     // behind it, blurred
@@ -260,6 +260,19 @@ Item {
                     width: page.columnWidth
                     spacing: 8
 
+                    // Thinking: a wave round a lattice of dots and a stopwatch,
+                    // which turn into a check when the words come (or a cross)
+                    ThinkingLattice {
+                        objectName: "thinkingLattice"
+                        x: LayoutMirroring.enabled ? parent.width - width : 0  // where the reply starts
+                        visible: page.replying || page.assistant.chatId === page.chatId
+                                 && page.assistant.error !== "" && page.assistant.error !== "noModel"
+                        status: page.replying ? (page.assistant.thinking ? "working" : "done") : "error"
+                        seconds: page.replying && page.assistant.thinking
+                                 ? Math.max(0, (page.now - page.assistant.startedAt) / 1000)
+                                 : page.replying ? page.assistant.thought
+                                 : Math.max(0, (page.endedAt - page.assistant.startedAt) / 1000)
+                    }
                     ActionChips {
                         width: parent.width
                         actions: page.replying ? page.assistant.actions : []
@@ -268,45 +281,6 @@ Item {
                         width: parent.width
                         visible: page.replying && page.assistant.text !== ""
                         markdown: page.assistant.text
-                    }
-                    // Thinking: three dots, rising in turn
-                    Row {
-                        objectName: "thinkingDots"
-                        visible: page.replying && page.assistant.text === ""
-                        spacing: 5
-                        topPadding: 6
-
-                        Repeater {
-                            model: 3
-
-                            delegate: Rectangle {
-                                id: dot
-                                required property int index
-                                width: 7
-                                height: 7
-                                radius: 3.5
-                                color: Theme.textSecondary
-
-                                SequentialAnimation on opacity {
-                                    running: page.replying
-                                    loops: Animation.Infinite
-                                    PauseAnimation { duration: dot.index * 160 }
-                                    NumberAnimation { from: 0.3; to: 1; duration: 320 }
-                                    NumberAnimation { from: 1; to: 0.3; duration: 320 }
-                                    PauseAnimation { duration: (2 - dot.index) * 160 }
-                                }
-                            }
-                        }
-                        // How long it has been thinking
-                        UiText {
-                            objectName: "thinkingTime"
-                            anchors.verticalCenter: parent.verticalCenter
-                            leftPadding: 6
-                            rightPadding: 6
-                            text: page.duration(Math.max(0, Math.floor((page.now - page.assistant.startedAt) / 1000)))
-                            color: Theme.textSecondary
-                            font.pixelSize: 12
-                        }
                     }
                     UiText {
                         objectName: "replyingModel"
@@ -373,6 +347,16 @@ Item {
                     visible: message.fromLevax
                     spacing: 4
 
+                    // How long it thought: the check the lattice turned into
+                    ThinkingLattice {
+                        objectName: "thoughtFor"
+                        x: LayoutMirroring.enabled ? parent.width - width : 0
+                        visible: message.fromLevax && message.thought > 0
+                        bottomPadding: 4  // as far from the reply as while it was written
+                        status: "done"
+                        running: false
+                        seconds: message.thought
+                    }
                     ActionChips {
                         width: parent.width
                         bottomPadding: 4
@@ -416,18 +400,15 @@ Item {
                             toolTip: text
                             onClicked: page.readAloud(message.time, message.text)
                         }
-                        // How long it thought; which model answered, if not the one chosen
+                        // Which model answered, if not the one chosen
                         UiText {
                             objectName: "replyInfo"
                             anchors.verticalCenter: parent.verticalCenter
                             leftPadding: 6
                             rightPadding: 6
                             visible: text !== ""
-                            text: !message.fromLevax ? "" : [
-                                message.thought > 0 ? qsTrId("thought-for").arg(page.duration(Math.max(1, Math.round(message.thought)))) : "",
-                                message.replyModel !== "" && message.replyModel !== page.chosenModel
-                                    ? qsTrId("answered-by").arg(page.models.nameOf(message.replyModel)) : ""
-                            ].filter(part => part !== "").join("  ·  ")
+                            text: message.fromLevax && message.replyModel !== "" && message.replyModel !== page.chosenModel
+                                  ? qsTrId("answered-by").arg(page.models.nameOf(message.replyModel)) : ""
                             color: Theme.textSecondary
                             font.pixelSize: 12
                         }

@@ -4,8 +4,8 @@ import QtQuick.Layouts
 import QtQuick.Templates as T
 import LEVAx
 
-// Settings, in a dialog with five tabs: My LEVAx (its personality, in the
-// user's words, and the voice LEVAx speaks with), General (the language), Appearance (theme, font and interface
+// Settings, in a dialog with five tabs: My LEVAx (the voice LEVAx speaks
+// with), General (the language), Appearance (theme, font and interface
 // size), Models (the AI models to download) and About (the version, Check
 // for Updates and Delete LEVAx).
 UiDialog {
@@ -17,7 +17,6 @@ UiDialog {
     required property var updater      // updates.Updater
     required property var uninstaller  // uninstall.Uninstaller
     required property var models       // models.ModelManager
-    required property var assistant    // assistant.Assistant, for the personality
     required property var speech       // voice.Speech, for the voice
     required property var desktop      // desktop.Desktop, for the interface size
 
@@ -64,16 +63,8 @@ UiDialog {
     height: Math.min(600, parent.height - 64)
     padding: 0
 
-    // A personality just written is saved even if Settings closes at once
-    onAboutToHide: {
-        if (personalitySave.running) {
-            personalitySave.stop()
-            assistant.setPersonality(personalityBox.text)
-        }
-    }
     onAboutToShow: {
         models.rescan()
-        personalityBox.text = assistant.personality
         languageFilter.clear()
         languageList.currentIndex = -1
     }
@@ -386,7 +377,22 @@ UiDialog {
             border.width: Theme.highContrast ? 1 : 0
             border.color: Theme.popupBorder
 
+            // The open tab's background: it moves like rubber to the tab
+            // clicked
+            RubberHighlight {
+                objectName: "tabHighlight"
+                x: tabsColumn.x
+                y: tabsColumn.y
+                width: tabsColumn.width
+                height: tabsColumn.height
+                marker: true
+                selected: [tabMe, tabGeneral, tabAppearance, tabModels, tabAbout].find(tab => tab.selected) ?? null
+                targetStart: current ? current.y : 0
+                targetLength: current ? current.height : 0
+            }
+
             ColumnLayout {
+                id: tabsColumn
                 anchors { fill: parent; margins: 12; topMargin: 20 }
                 spacing: 2
 
@@ -396,7 +402,9 @@ UiDialog {
                     text: qsTrId("settings")
                 }
                 NavItem {
+                    id: tabMe
                     objectName: "settingsTab-me"
+                    drawSelection: false
                     Layout.fillWidth: true
                     text: qsTrId("my-levax")
                     iconPath: Icons.person
@@ -404,7 +412,9 @@ UiDialog {
                     onClicked: dialog.tab = "me"
                 }
                 NavItem {
+                    id: tabGeneral
                     objectName: "settingsTab-general"
+                    drawSelection: false
                     Layout.fillWidth: true
                     text: qsTrId("general")
                     iconPath: Icons.globe
@@ -412,7 +422,9 @@ UiDialog {
                     onClicked: dialog.tab = "general"
                 }
                 NavItem {
+                    id: tabAppearance
                     objectName: "settingsTab-appearance"
+                    drawSelection: false
                     Layout.fillWidth: true
                     text: qsTrId("appearance")
                     iconPath: Icons.palette
@@ -420,7 +432,9 @@ UiDialog {
                     onClicked: dialog.tab = "appearance"
                 }
                 NavItem {
+                    id: tabModels
                     objectName: "settingsTab-models"
+                    drawSelection: false
                     Layout.fillWidth: true
                     text: qsTrId("models")
                     iconPath: Icons.model
@@ -428,7 +442,9 @@ UiDialog {
                     onClicked: dialog.tab = "models"
                 }
                 NavItem {
+                    id: tabAbout
                     objectName: "settingsTab-about"
+                    drawSelection: false
                     Layout.fillWidth: true
                     text: qsTrId("about")
                     iconPath: Icons.info
@@ -468,7 +484,7 @@ UiDialog {
                     }
                 }
 
-                // My LEVAx: its personality, and the voice it speaks with
+                // My LEVAx: the voice it speaks with
                 ColumnLayout {
                     spacing: 0
 
@@ -478,63 +494,11 @@ UiDialog {
                         text: qsTrId("my-levax")
                     }
 
-                    // Personality: how LEVAx should be, in the user's words.
-                    // It is saved a moment after each change, and on closing.
                     RowLayout {
                         Layout.fillWidth: true
                         Layout.leftMargin: 28
                         Layout.rightMargin: 28
                         Layout.topMargin: 18
-                        spacing: 12
-
-                        Icon {
-                            Layout.alignment: Qt.AlignTop
-                            Layout.topMargin: 2
-                            path: Icons.thought
-                            size: 18
-                            color: Theme.textPrimary
-                        }
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 2
-
-                            UiText {
-                                Layout.fillWidth: true
-                                text: qsTrId("personality")
-                                wrapMode: Text.Wrap
-                            }
-                            UiText {
-                                Layout.fillWidth: true
-                                text: qsTrId("personality-description")
-                                color: Theme.textSecondary
-                                font.pixelSize: 12
-                                wrapMode: Text.Wrap
-                            }
-                        }
-                    }
-                    UiTextArea {
-                        id: personalityBox
-                        objectName: "personalityBox"
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 28
-                        Layout.rightMargin: 28
-                        Layout.topMargin: 10
-                        Layout.preferredHeight: 104
-                        placeholderText: qsTrId("personality-placeholder")
-                        maximumLength: dialog.assistant.personalityLength
-                        onEdited: personalitySave.restart()
-                    }
-                    Timer {
-                        id: personalitySave
-                        interval: 400
-                        onTriggered: dialog.assistant.setPersonality(personalityBox.text)
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 28
-                        Layout.rightMargin: 28
-                        Layout.topMargin: 22
                         spacing: 12
 
                         Icon {
@@ -619,6 +583,20 @@ UiDialog {
                             Accessible.role: Accessible.List
                             Accessible.name: qsTrId("voice")
 
+                            // The chosen voice's row, which tells the
+                            // highlight where to go
+                            property Item chosenRow: null
+
+                            // The chosen voice's background, under the rows
+                            RubberHighlight {
+                                objectName: "voiceHighlight"
+                                width: voiceList.width
+                                height: Math.max(voiceList.contentHeight, voiceList.height)
+                                selected: voiceList.chosenRow
+                                targetStart: current ? current.y : 0
+                                targetLength: current ? current.height : 0
+                            }
+
                             delegate: Rectangle {
                                 id: voiceRow
 
@@ -632,9 +610,23 @@ UiDialog {
                                 width: voiceList.width
                                 height: 40
                                 radius: 6
-                                color: chosen ? Theme.itemSelected
+                                color: chosen ? "transparent"  // the highlight is under it
                                      : voiceArea.containsMouse ? Theme.itemHover
                                      : "transparent"
+                                onChosenChanged: {
+                                    if (chosen)
+                                        voiceList.chosenRow = voiceRow
+                                    else if (voiceList.chosenRow === voiceRow)
+                                        voiceList.chosenRow = null
+                                }
+                                Component.onCompleted: {
+                                    if (chosen)
+                                        voiceList.chosenRow = voiceRow
+                                }
+                                Component.onDestruction: {
+                                    if (voiceList.chosenRow === voiceRow)
+                                        voiceList.chosenRow = null
+                                }
 
                                 Accessible.role: Accessible.RadioButton
                                 Accessible.name: name

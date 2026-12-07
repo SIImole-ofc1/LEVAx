@@ -416,6 +416,7 @@ class ModelManager(QObject):
         self._capabilities: dict[str, set[str]] = {}  # as Ollama gave them
         self._contexts: dict[str, int] = {}  # the most tokens each model can read, as Ollama gave it
         self._templates: dict[str, str] = {}  # how each model's prompt is written, as Ollama gave it
+        self._picture_sides: dict[str, int] = {}  # see picture_side()
         self._picker: list[dict] = []
         self._recommended_chat = ""
         self._recommended_code = ""
@@ -466,6 +467,16 @@ class ModelManager(QObject):
         context, or less for a model made for less (Moondream: 2,048).
         Known once capabilities() has asked about the model."""
         return min(self.context, self._contexts.get(model_id) or self.context)
+
+    def picture_side(self, model_id: str) -> int:
+        """The most pixels across a picture for this model should be; 0 for
+        as big as LEVAx makes them. A projector that cuts a big picture into
+        tiles (LLaVA-NeXT's "anyres": Granite Vision) gets a picture no bigger
+        than one tile: Ollama 0.40 hands it the tiles in a way it can't put
+        together, and it sees noise. Granite Vision then made up a list of
+        quiz questions for a red circle, or said it can't see pictures; at
+        one tile it saw them right. Known once capabilities() has asked."""
+        return self._picture_sides.get(model_id, 0)
 
     def template(self, model_id: str) -> str:
         """The model's prompt template (Go template syntax), as Ollama gave
@@ -615,6 +626,10 @@ class ModelManager(QObject):
                     self._contexts[model_id] = length
                 if isinstance(shown.get("template"), str):
                     self._templates[model_id] = shown["template"]
+                projector = shown.get("projector_info") or {}
+                tile = projector.get("clip.vision.image_size")
+                if projector.get("clip.vision.image_grid_pinpoints") and isinstance(tile, int) and tile > 0:
+                    self._picture_sides[model_id] = tile
             except (httpx.HTTPError, ValueError, ModelError) as error:
                 log(f"couldn't ask what {model_id} can do: {error!r}")
                 return set()

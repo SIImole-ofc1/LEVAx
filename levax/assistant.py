@@ -42,27 +42,29 @@ CODE_SYSTEM = ("You are LEVAx Code, a coding assistant. You run on the user's ow
                "with a blank line between them. When fixing "
                "code, give the whole corrected code, not only the change. Answer in the language the user "
                "writes in.")
-SEES_IMAGES = " You can see the pictures the user attaches to their messages."
+# Small vision models (Granite Vision, Moondream) say they can't see
+# pictures, as they were taught to, and the user believes them
+SEES_IMAGES = (" You can see pictures: one the user attaches comes to you with their message, and you can "
+               "describe it and answer questions about it. If the user asks whether you can see pictures, "
+               "say yes.")
 NO_IMAGES = (" The model you run on can't see pictures. If the user attaches one, say so briefly and "
              "suggest choosing a model marked \"Sees images\" in the model menu below the message box.")
 SPOKEN = (" This is a spoken conversation: your replies are read aloud. Keep them short and natural, "
           "as you would say them, in plain sentences without Markdown, lists, tables or code. They are also "
           "shown in the chat, so put a blank line between paragraphs.")
-# The user's own words, from Settings > My LEVAx > Personality. Small models
-# heed what comes first and what is newest, so it opens the instructions and
-# is repeated just before the user's latest message.
-PERSONALITY = ("Your personality, which the user wrote for you in LEVAx's Settings > My LEVAx > Personality, "
-               "is:\n\"\"\"\n{}\n\"\"\"\nFollow it in every reply, in your tone and your words: casual words, "
-               "slang and swearing are fine when it asks for them. You can read this setting: if the user asks "
-               "about it, tell them what it says.\n\n")
-PERSONALITY_REMINDER = "Remember your personality from Settings > My LEVAx > Personality: \"{}\""
 # For a model whose template has no place for instructions (Moondream's
 # is only Question/Answer): a line in front of the chat, kept short, as a
 # small model repeats a long one
 SHORT_SYSTEM = "You are LEVAx, a friendly AI assistant in the LEVAx app on this Mac."
-SHORT_PERSONALITY = " Your personality, which the user set in Settings > My LEVAx > Personality: {}"
-PERSONALITY_KEY = "assistant/personality"  # Settings > My LEVAx > Personality
-PERSONALITY_LENGTH = 2000  # characters, at most
+SHORT_SEES_IMAGES = " You can see the pictures the user attaches."
+# For a model made for pictures that has room for instructions (Granite
+# Vision), instead of SYSTEM: with SYSTEM's lists and headings it wrote
+# numbered lists that went round in circles. With these it describes
+# pictures in plain sentences (tested on 7 December 2026).
+PICTURE_SYSTEM = SHORT_SYSTEM + SHORT_SEES_IMAGES + " Answer in full sentences, in a short paragraph or two."
+# Settings > My LEVAx > Personality, until 0.1.14: removed at the user's
+# request, and what it held with it
+OLD_PERSONALITY_KEY = "assistant/personality"
 
 MAX_TOOL_ROUNDS = 4        # times a reply can use tools (Mac control) before it must answer
 TOOL_TEMPERATURE = 0.3     # with tools: less random, so small models call them more reliably
@@ -83,14 +85,14 @@ def log(text: str) -> None:
     print(f"LEVAx: {text}", file=sys.stderr)
 
 
-def picture_for_model(path: Path) -> str:
-    """The picture at path, at most PICTURE_SIDE pixels across, as base64
-    JPEG; "" if it can't be read. Runs on a worker thread."""
+def picture_for_model(path: Path, side: int = PICTURE_SIDE) -> str:
+    """The picture at path, at most side pixels across, as base64 JPEG; ""
+    if it can't be read. Runs on a worker thread."""
     reader = QImageReader(str(path))
     reader.setAutoTransform(True)  # turned the way the camera held it
     size = reader.size()
-    if size.isValid() and max(size.width(), size.height()) > PICTURE_SIDE:
-        reader.setScaledSize(size.scaled(QSize(PICTURE_SIDE, PICTURE_SIDE), Qt.AspectRatioMode.KeepAspectRatio))
+    if size.isValid() and max(size.width(), size.height()) > side:
+        reader.setScaledSize(size.scaled(QSize(side, side), Qt.AspectRatioMode.KeepAspectRatio))
     image = reader.read()
     if image.isNull():
         log(f"couldn't read the picture {path.name}: {reader.errorString()}")
@@ -138,7 +140,6 @@ class Assistant(QObject):
 
     changed = Signal()
     textChanged = Signal()
-    personalityChanged = Signal()
     piece = Signal(str)     # each new piece of the reply, as it comes
     actionsChanged = Signal()
     finished = Signal(bool)  # the reply is complete (True), or stopped or failed
@@ -162,26 +163,8 @@ class Assistant(QObject):
         self._model = ""  # the model writing the reply
         self._started_at = 0.0  # when the reply began (time.time())
         self._thought = 0.0  # seconds until its first words
-        self._pictures: dict[tuple[str, float], str] = {}  # made for the model already
-        self._personality = QSettings().value(PERSONALITY_KEY, "", str)[:PERSONALITY_LENGTH]
-
-    @Property(str, notify=personalityChanged)
-    def personality(self):
-        """How the user wants LEVAx to be, in their words; "" for as it is."""
-        return self._personality
-
-    @Property(int, constant=True)
-    def personalityLength(self):
-        """The most characters personality can have."""
-        return PERSONALITY_LENGTH
-
-    @Slot(str)
-    def setPersonality(self, text: str) -> None:
-        text = text[:PERSONALITY_LENGTH]
-        if text != self._personality:
-            self._personality = text
-            QSettings().setValue(PERSONALITY_KEY, text)
-            self.personalityChanged.emit()
+        self._pictures: dict[tuple[str, float, int], str] = {}  # made for the model already
+        QSettings().remove(OLD_PERSONALITY_KEY)
 
     @Property(list, notify=actionsChanged)
     def actions(self):
@@ -211,6 +194,12 @@ class Assistant(QObject):
         """When the reply began, in milliseconds since 1970, to count how
         long LEVAx thinks."""
         return self._started_at * 1000
+
+    @Property(float, notify=changed)
+    def thought(self):
+        """How long it thought, in seconds, once it has stopped thinking:
+        the reply's first words came, or it failed first."""
+        return self._thought
 
     @Property(str, notify=changed)
     def model(self):
@@ -272,10 +261,11 @@ class Assistant(QObject):
             address = await self._models.engine_address()
             capabilities = await self._models.capabilities(model)
             sees = "vision" in capabilities if capabilities else self._models.sees_images(model)
-            system = (CODE_SYSTEM if code else SYSTEM) + (SEES_IMAGES if sees else NO_IMAGES) + (SPOKEN if spoken else "")
-            personality = self._personality.strip()
-            if personality:
-                system = PERSONALITY.format(personality) + system
+            if sees and not code and self._for_pictures(model):
+                system = PICTURE_SYSTEM + (SPOKEN if spoken else "")
+            else:
+                system = ((CODE_SYSTEM if code else SYSTEM) + (SEES_IMAGES if sees else NO_IMAGES)
+                          + (SPOKEN if spoken else ""))
             tools = []
             # Mac control, in Chat mode: in Code mode, models write code for it
             # instead. Not for a model made for pictures (Moondream, Granite
@@ -287,12 +277,10 @@ class Assistant(QObject):
             # A model whose template has no place for instructions (Moondream)
             # gets a prompt written here, with short ones in front
             exchange = prompt_only(self._models.template(model)) if not tools else ""
-            short = SHORT_SYSTEM + (SHORT_PERSONALITY.format(personality) if personality else "")
+            short = SHORT_SYSTEM + (SHORT_SEES_IMAGES if sees else "")
             # The chat that fits in what the model reads, beside the instructions
             budget = int(self._models.context_for(model) * REPLY_SHARE) - len(short if exchange else system) // 3
-            history = await self._messages(chat_id, sees, budget)
-            if personality and history and history[-1]["role"] == "user" and not exchange:
-                history.insert(-1, {"role": "system", "content": PERSONALITY_REMINDER.format(personality)})
+            history = await self._messages(chat_id, sees, budget, self._models.picture_side(model) or PICTURE_SIDE)
             messages = [{"role": "system", "content": system}] + history
             body = {"model": model, "messages": messages, "stream": True,
                     "keep_alive": self._models.keep_alive,
@@ -369,12 +357,13 @@ class Assistant(QObject):
             self.textChanged.emit()
             self.finished.emit(complete and bool(text))
 
-    async def _messages(self, chat_id: str, sees_images: bool, budget: int) -> list[dict]:
+    async def _messages(self, chat_id: str, sees_images: bool, budget: int,
+                        side: int = PICTURE_SIDE) -> list[dict]:
         """The chat as the model reads it, the latest messages that fit in
         budget tokens: text, the text of text files attached, and, for a
-        model that sees images, the pictures of the latest few messages.
-        The chat's latest picture stays, even when its message doesn't fit,
-        so that "it" still means the picture."""
+        model that sees images, the pictures of the latest few messages, at
+        most side pixels across. The chat's latest picture stays, even when
+        its message doesn't fit, so that "it" still means the picture."""
         history = self._chats.history(chat_id)
         picture_messages = 0
         messages = []
@@ -386,7 +375,7 @@ class Assistant(QObject):
             for file in message["files"]:
                 path = Path(file["path"])
                 if file["image"] and sees_images and picture_messages < PICTURES_SENT:
-                    picture = await self._picture(path)
+                    picture = await self._picture(path, side)
                     if picture:
                         images.append(picture)
                         continue
@@ -403,7 +392,7 @@ class Assistant(QObject):
             if messages and cost > budget:
                 # Older messages don't fit; but bring the latest picture along
                 if sees_images and picture_messages == 0:
-                    pictures = await self._latest_pictures(history[:index + 1])
+                    pictures = await self._latest_pictures(history[:index + 1], side)
                     oldest_question = next((entry for entry in reversed(messages) if entry["role"] == "user"), None)
                     if pictures and oldest_question is not None:
                         oldest_question["images"] = pictures
@@ -416,22 +405,22 @@ class Assistant(QObject):
         messages.reverse()
         return messages
 
-    async def _latest_pictures(self, history: list[dict]) -> list[str]:
+    async def _latest_pictures(self, history: list[dict], side: int = PICTURE_SIDE) -> list[str]:
         """The pictures of the latest message in history that has some."""
         for message in reversed(history):
             paths = [Path(file["path"]) for file in message["files"] if file["image"]]
             if paths:
-                pictures = [await self._picture(path) for path in paths]
+                pictures = [await self._picture(path, side) for path in paths]
                 return [picture for picture in pictures if picture]
         return []
 
-    async def _picture(self, path: Path) -> str:
+    async def _picture(self, path: Path, side: int = PICTURE_SIDE) -> str:
         try:
-            key = (str(path), path.stat().st_mtime)
+            key = (str(path), path.stat().st_mtime, side)
         except OSError:
             return ""
         if key not in self._pictures:
-            self._pictures[key] = await asyncio.to_thread(picture_for_model, path)
+            self._pictures[key] = await asyncio.to_thread(picture_for_model, path, side)
         return self._pictures[key]
 
     def _for_pictures(self, model: str) -> bool:

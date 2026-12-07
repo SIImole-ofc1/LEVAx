@@ -502,7 +502,6 @@ Window {
         updater: window.updater
         uninstaller: window.uninstaller
         models: window.models
-        assistant: window.assistant
         speech: window.speech
         desktop: window.desktop
         onCheckForUpdatesRequested: window.checkForUpdates()
