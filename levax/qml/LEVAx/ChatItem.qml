@@ -1,27 +1,37 @@
 import QtQuick
 import LEVAx
 
-// One chat in the sidebar. Its ⋯ button, a right-click, or the menu key
-// (or Shift+F10) opens the chat's menu.
+// One chat in a list. Its ⋯ button, a right-click, or the menu key (or
+// Shift+F10) opens the chat's menu. A chat in a project has a dot in the
+// project's colour.
 Item {
     id: item
 
     required property string chatId
     required property string title
     required property bool pinned
+    required property string projectId
+    required property string projectColor
     property bool selected: false
     property bool menuOpen: false  // its menu is showing
     signal clicked()
     // Asks for the chat's menu at (x, y) in this item
     signal menuRequested(real x, real y, bool fromKeyboard)
 
+    readonly property string displayTitle: title !== "" ? title : qsTrId("new-chat")
     readonly property bool showMoreButton: hover.hovered || selected || menuOpen || activeFocus
+
+    // Where the menu opens from the ⋯ button: under its outer edge
+    function requestMenuFromButton(fromKeyboard) {
+        const edge = LayoutMirroring.enabled ? moreButton.x + moreButton.width : moreButton.x
+        menuRequested(edge, moreButton.y + moreButton.height + 2, fromKeyboard)
+    }
 
     implicitHeight: 32
     activeFocusOnTab: true
 
     Accessible.role: Accessible.Button
-    Accessible.name: title
+    Accessible.name: displayTitle
     Accessible.onPressAction: item.clicked()
     Keys.onPressed: event => {
         if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
@@ -29,7 +39,7 @@ Item {
             event.accepted = true
         } else if (event.key === Qt.Key_Menu
                    || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
-            item.menuRequested(moreButton.x, moreButton.y + moreButton.height + 2, true)
+            item.requestMenuFromButton(true)
             event.accepted = true
         }
     }
@@ -37,26 +47,38 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: 6
-        color: tap.pressed ? Theme.itemPressed
+        color: area.pressedButtons & Qt.LeftButton ? Theme.itemPressed
              : item.selected ? Theme.itemSelected
              : hover.hovered || item.menuOpen ? Theme.itemHover
              : "transparent"
         border.width: item.activeFocus ? 2 : (hover.hovered || item.menuOpen) && !item.selected ? 1 : 0
         border.color: item.activeFocus ? Theme.focusRing : Theme.hoverBorder
+
+        Behavior on color { ColorAnimation { duration: Theme.quick } }
     }
 
     UiText {
         anchors {
             left: parent.left
             leftMargin: 14
-            right: item.showMoreButton ? moreButton.left : parent.right
-            rightMargin: item.showMoreButton ? 4 : 12
+            right: item.showMoreButton ? moreButton.left : projectDot.visible ? projectDot.left : parent.right
+            rightMargin: item.showMoreButton || projectDot.visible ? 6 : 12
             verticalCenter: parent.verticalCenter
         }
-        text: item.title
+        text: item.displayTitle
         color: item.selected ? Theme.selectedText : Theme.textPrimary
         font.pixelSize: 13
         elide: Text.ElideRight
+    }
+
+    Rectangle {
+        id: projectDot
+        anchors { right: parent.right; rightMargin: 13; verticalCenter: parent.verticalCenter }
+        width: 6
+        height: 6
+        radius: 3
+        color: Theme.projectColor(item.projectColor)
+        visible: item.projectColor !== "" && !item.showMoreButton
     }
 
     IconButton {
@@ -69,17 +91,23 @@ Item {
         focusPolicy: Qt.NoFocus
         iconPath: Icons.more
         iconColor: item.selected ? Theme.selectedText : Theme.textPrimary
-        text: "Chat options"
-        onClicked: item.menuRequested(x, y + height + 2, false)
+        text: qsTrId("chat-options")
+        onClicked: item.requestMenuFromButton(false)
     }
 
     HoverHandler { id: hover }
-    TapHandler {
-        id: tap
-        onTapped: item.clicked()
-    }
-    TapHandler {
-        acceptedButtons: Qt.RightButton
-        onTapped: eventPoint => item.menuRequested(eventPoint.position.x, eventPoint.position.y, false)
+    // Keeps the click, so nothing over or under the item gets it too. Under
+    // the ⋯ button, which takes its own clicks.
+    MouseArea {
+        id: area
+        z: -1
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onClicked: mouse => {
+            if (mouse.button === Qt.RightButton)
+                item.menuRequested(mouse.x, mouse.y, false)
+            else
+                item.clicked()
+        }
     }
 }

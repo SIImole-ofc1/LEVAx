@@ -1,7 +1,8 @@
 import QtQuick
 import LEVAx
 
-// One entry in the sidebar, styled like a Fluent NavigationView item.
+// One entry in the sidebar, styled like a Fluent NavigationView item. An
+// action, such as New chat, can show its icon on an accent-coloured circle.
 Item {
     id: item
 
@@ -9,6 +10,7 @@ Item {
     property string iconPath
     property string hint  // a keyboard shortcut, shown under the pointer
     property bool selected: false
+    property bool accentIcon: false
     signal clicked()
 
     readonly property color contentColor: selected ? Theme.selectedText : Theme.textPrimary
@@ -30,7 +32,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: 6
-        color: tap.pressed ? Theme.itemPressed
+        color: area.pressed ? Theme.itemPressed
              : item.selected ? Theme.itemSelected
              : hover.hovered ? Theme.itemHover
              : "transparent"
@@ -41,32 +43,44 @@ Item {
 
     // Accent marker on the selected entry (high contrast fills it instead)
     Rectangle {
+        anchors { left: parent.left; verticalCenter: parent.verticalCenter }
         width: 3
         height: 16
         radius: 1.5
-        anchors.verticalCenter: parent.verticalCenter
         color: Theme.accent
         visible: item.selected && !Theme.highContrast
     }
 
-    Icon {
-        id: icon
-        x: 14
-        anchors.verticalCenter: parent.verticalCenter
-        path: item.iconPath
-        color: item.contentColor
+    Rectangle {
+        id: iconCircle
+        anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
+        width: 20
+        height: 20
+        radius: 10
+        color: item.accentIcon ? Theme.accent : "transparent"
+        scale: area.pressed ? 0.9 : 1
+
+        Behavior on scale { NumberAnimation { duration: Theme.quick } }
+
+        Icon {
+            anchors.centerIn: parent
+            path: item.iconPath
+            size: item.accentIcon ? 14 : 16
+            color: item.accentIcon ? Theme.accentText : item.contentColor
+        }
     }
 
     UiText {
         anchors {
-            left: icon.right
-            leftMargin: 12
+            left: iconCircle.right
+            leftMargin: 10
             right: hintText.visible ? hintText.left : parent.right
             rightMargin: hintText.visible ? 8 : 12
             verticalCenter: parent.verticalCenter
         }
         text: item.text
         color: item.contentColor
+        font.weight: item.accentIcon ? Font.DemiBold : Font.Normal
         elide: Text.ElideRight
     }
 
@@ -80,8 +94,12 @@ Item {
     }
 
     HoverHandler { id: hover }
-    TapHandler {
-        id: tap
-        onTapped: item.clicked()
+    // A MouseArea, not a TapHandler: it keeps the click, so in a dialog the
+    // item under it doesn't get the click too, and under a popup it gets
+    // no click meant for the popup
+    MouseArea {
+        id: area
+        anchors.fill: parent
+        onClicked: item.clicked()
     }
 }

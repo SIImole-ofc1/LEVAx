@@ -52,7 +52,29 @@ QtObject {
     // A main button that can't be used yet, such as Send with nothing written
     readonly property color fillDisabled: pick("#14000000", "#1fffffff", "#000000")
     readonly property color bubbleBackground: pick("#ebebeb", "#383838", "#000000")
+    readonly property color codeBackground: pick("#f0f0f0", "#1e1e1e", "#000000")
     readonly property color bubbleBorder: pick("transparent", "transparent", "#ffffff")
+    readonly property color shadow: pick("#26000000", "#66000000", "transparent")
+
+    // How long movements take, in milliseconds: small things such as a menu
+    // fading in, and larger ones such as a dialog growing into place
+    readonly property int quick: 120
+    readonly property int moderate: 220
+
+    // A project's colour ("blue", "green", ...), for its icon and marks
+    function projectColor(name) {
+        switch (name) {
+        case "blue": return pick("#2f6fdf", "#6ea8ff", "#7ab4ff")
+        case "green": return pick("#1e8a4c", "#5cc98a", "#66ff9e")
+        case "orange": return pick("#c55f14", "#ffa15c", "#ffb366")
+        case "pink": return pick("#c43d84", "#ff7ab8", "#ff8cc6")
+        case "purple": return pick("#7b4cd6", "#b38cff", "#c9adff")
+        case "teal": return pick("#11807a", "#4fd1c5", "#5ff5e6")
+        case "yellow": return pick("#9a7400", "#f5c542", "#ffe066")
+        case "gray": return pick("#6b6b6b", "#a8a8a8", "#ffffff")
+        }
+        return textSecondary
+    }
 
     // Relative luminance (WCAG): 0 for black, 1 for white
     function luminance(c) {

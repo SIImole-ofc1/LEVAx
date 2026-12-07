@@ -5,40 +5,36 @@ import LEVAx
 
 // A question to answer before going on, such as "Delete chat?". Cancel
 // starts with keyboard focus; Escape also cancels.
-T.Popup {
+UiDialog {
     id: dialog
 
     property string heading
     property string message
-    property string confirmText: "OK"
-    property bool destructive: false
-    signal confirmed()
+    property string confirmText
+    property bool destructive: true
+    property var confirmAction: null  // function called on confirming
 
-    parent: T.Overlay.overlay
-    anchors.centerIn: parent
-    width: 400
-    implicitHeight: content.implicitHeight + topPadding + bottomPadding
-    padding: 24
-    modal: true
-    dim: true
-    focus: true
+    function ask(heading, message, confirmText, action) {
+        dialog.heading = heading
+        dialog.message = message
+        dialog.confirmText = confirmText
+        confirmAction = action
+        open()
+    }
+
+    function confirm() {
+        const action = confirmAction
+        close()
+        if (action)
+            action()
+    }
+
+    width: Math.min(400, parent.width - 48)
     closePolicy: T.Popup.CloseOnEscape
 
     onOpened: cancelButton.forceActiveFocus()
 
-    T.Overlay.modal: Rectangle { color: Theme.dimmer }
-
-    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 120 } }
-    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 80 } }
-
-    background: Rectangle {
-        radius: 8
-        color: Theme.popupBackground
-        border.color: Theme.popupBorder
-    }
-
     contentItem: ColumnLayout {
-        id: content
         spacing: 0
 
         UiText {
@@ -64,17 +60,15 @@ T.Popup {
             UiButton {
                 id: cancelButton
                 objectName: "cancelButton"
-                text: "Cancel"
+                text: qsTrId("cancel")
                 onClicked: dialog.close()
             }
             UiButton {
                 objectName: "confirmButton"
                 text: dialog.confirmText
                 danger: dialog.destructive
-                onClicked: {
-                    dialog.close()
-                    dialog.confirmed()
-                }
+                accent: !dialog.destructive
+                onClicked: dialog.confirm()
             }
         }
     }

@@ -1,17 +1,42 @@
 module LEVAx
 singleton Theme 1.0 Theme.qml
 singleton Icons 1.0 Icons.qml
+singleton ModelInfo 1.0 ModelInfo.qml
 Main 1.0 Main.qml
 Sidebar 1.0 Sidebar.qml
+SectionHeader 1.0 SectionHeader.qml
 NavItem 1.0 NavItem.qml
+ChatList 1.0 ChatList.qml
 ChatItem 1.0 ChatItem.qml
-ChatMenu 1.0 ChatMenu.qml
 ChatPage 1.0 ChatPage.qml
+ReplyText 1.0 ReplyText.qml
+ActionChips 1.0 ActionChips.qml
+HeaderButton 1.0 HeaderButton.qml
 Composer 1.0 Composer.qml
+FileChip 1.0 FileChip.qml
+ImageTile 1.0 ImageTile.qml
+RoundedImage 1.0 RoundedImage.qml
+VoiceMode 1.0 VoiceMode.qml
+Aurora 1.0 Aurora.qml
+ProjectsPage 1.0 ProjectsPage.qml
+ProjectCard 1.0 ProjectCard.qml
+ProjectPicker 1.0 ProjectPicker.qml
+ColorPopup 1.0 ColorPopup.qml
 SearchPopup 1.0 SearchPopup.qml
+SettingsDialog 1.0 SettingsDialog.qml
+UpdateDialog 1.0 UpdateDialog.qml
+DeleteAppDialog 1.0 DeleteAppDialog.qml
+PluginsPage 1.0 PluginsPage.qml
+UiDialog 1.0 UiDialog.qml
 ConfirmDialog 1.0 ConfirmDialog.qml
-PlaceholderPage 1.0 PlaceholderPage.qml
-SettingsPage 1.0 SettingsPage.qml
+TextDialog 1.0 TextDialog.qml
+UiMenu 1.0 UiMenu.qml
+PopupBackground 1.0 PopupBackground.qml
+UiToolTip 1.0 UiToolTip.qml
+UiTextField 1.0 UiTextField.qml
+UiTextArea 1.0 UiTextArea.qml
+UiCheckBox 1.0 UiCheckBox.qml
+UiSwitch 1.0 UiSwitch.qml
 ChoiceButtons 1.0 ChoiceButtons.qml
 UiButton 1.0 UiButton.qml
 IconButton 1.0 IconButton.qml

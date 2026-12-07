@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import objc
-from AppKit import NSWindowTitleHidden
+from AppKit import NSApplication, NSWindowTitleHidden
 from Foundation import NSBundle
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QBrush, QIcon, QImage, QPainter, QPainterPath, QPixmap, QTransform
@@ -27,8 +27,21 @@ def hide_window_title(window) -> None:
     ns_view.window().setTitleVisibility_(NSWindowTitleHidden)
 
 
+def start_dictation() -> None:
+    """Start macOS Dictation, as Edit > Start Dictation does: what the user
+    says is typed into the focused text field. The first time, macOS asks
+    whether to turn Dictation on."""
+    NSApplication.sharedApplication().sendAction_to_from_("startDictation:", None, None)
+
+
 def dock_icon(logo_path: Path) -> QIcon:
     """The logo as a rounded-square Dock icon, sized like other macOS app icons."""
+    return QIcon(QPixmap.fromImage(app_icon_image(logo_path)))
+
+
+def app_icon_image(logo_path: Path) -> QImage:
+    """The app icon, 1024 px: the logo on a rounded tile. Also what
+    tools/build_macos.py puts in the app bundle."""
     canvas = QImage(1024, 1024, QImage.Format.Format_ARGB32_Premultiplied)
     canvas.fill(Qt.GlobalColor.transparent)
 
@@ -50,4 +63,4 @@ def dock_icon(logo_path: Path) -> QIcon:
     painter.setBrush(brush)
     painter.drawPath(tile)
     painter.end()
-    return QIcon(QPixmap.fromImage(canvas))
+    return canvas

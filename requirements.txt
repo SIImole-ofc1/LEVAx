@@ -16,3 +16,8 @@ httpx==0.29.0
 
 # Fuzzy search
 rapidfuzz==3.14.7
+
+# Speaking and listening (Text to Speech and Speech to Text), and the sound
+# they work on
+sherpa-onnx==2.0.3
+numpy==2.5.5

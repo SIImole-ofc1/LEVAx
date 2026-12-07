@@ -1,15 +1,18 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Templates as T
 import LEVAx
 
-// A small button that shows only an icon; text names it for screen readers.
-// A filled button is a round accent-coloured one, for the main action.
+// A small button that shows only an icon; text names it for screen readers,
+// and toolTip, if set, appears under the pointer. A filled button is a round
+// accent-coloured one, for the main action.
 T.AbstractButton {
     id: control
 
     property string iconPath
     property int iconSize: 16
     property bool filled: false
+    property string toolTip
     property color iconColor: !filled ? Theme.textPrimary
                             : enabled ? Theme.accentText
                             : Theme.textSecondary
@@ -22,7 +25,7 @@ T.AbstractButton {
         radius: control.filled ? width / 2 : 6
         color: control.filled ? (control.enabled ? Theme.accent : Theme.fillDisabled)
              : control.down ? Theme.itemPressed
-             : control.hovered ? Theme.itemHover
+             : control.hovered || control.checked ? Theme.itemHover
              : "transparent"
         border.width: control.visualFocus ? 2
                     : Theme.highContrast && (control.hovered || control.filled) ? 1
@@ -46,6 +49,16 @@ T.AbstractButton {
             size: control.iconSize
             path: control.iconPath
             color: control.iconColor
+        }
+    }
+
+    // Made only while the pointer is over the button
+    Loader {
+        active: control.toolTip !== "" && control.hovered
+        sourceComponent: UiToolTip {
+            parent: control
+            text: control.toolTip
+            visible: true
         }
     }
 }

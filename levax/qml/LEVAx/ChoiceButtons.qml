@@ -48,10 +48,10 @@ Rectangle {
                 height: row.height
                 radius: 4
                 color: chosen ? Theme.accent
-                     : tap.pressed ? Theme.itemPressed
-                     : hover.hovered ? Theme.itemHover
+                     : area.pressed ? Theme.itemPressed
+                     : area.containsMouse ? Theme.itemHover
                      : "transparent"
-                border.width: !chosen && hover.hovered ? 1 : 0
+                border.width: !chosen && area.containsMouse ? 1 : 0
                 border.color: Theme.hoverBorder
 
                 Accessible.role: Accessible.RadioButton
@@ -68,10 +68,13 @@ Rectangle {
                     font.pixelSize: 13
                 }
 
-                HoverHandler { id: hover }
-                TapHandler {
-                    id: tap
-                    onTapped: control.choose(option.index)
+                // A MouseArea keeps the click, so in a dialog nothing
+                // under it gets the click too
+                MouseArea {
+                    id: area
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: control.choose(option.index)
                 }
             }
         }

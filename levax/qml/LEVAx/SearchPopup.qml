@@ -4,15 +4,15 @@ import QtQuick.Layouts
 import QtQuick.Templates as T
 import LEVAx
 
-// Finds chats by their title or messages, forgiving typos. Up and Down move
-// through the results, Return opens one, Escape closes.
-T.Popup {
+// Finds chats by their name, messages or attached files, forgiving typos.
+// Up and Down move through the results, Return opens one, Escape closes.
+UiDialog {
     id: popup
 
     required property var chatStore  // chats.ChatStore
     signal chatChosen(string chatId)
 
-    property var results: []      // [{chatId, title, pinned}], best match first
+    property var results: []      // [{chatId, title, pinned, projectId, projectColor}], best first
     property int highlighted: 0   // the result Return opens
 
     function refresh() {
@@ -35,15 +35,10 @@ T.Popup {
         resultList.positionViewAtIndex(highlighted, ListView.Contain)
     }
 
-    parent: T.Overlay.overlay
-    x: Math.round((parent.width - width) / 2)
     y: Math.round(Math.min(parent.height * 0.14, 120))
     width: Math.min(560, parent.width - 48)
-    implicitHeight: content.implicitHeight
     padding: 0
-    modal: true
-    dim: true
-    focus: true
+    transformOrigin: Item.Top
 
     onAboutToShow: {
         field.clear()
@@ -51,19 +46,7 @@ T.Popup {
     }
     onOpened: field.forceActiveFocus()
 
-    T.Overlay.modal: Rectangle { color: Theme.dimmer }
-
-    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 100 } }
-    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 80 } }
-
-    background: Rectangle {
-        radius: 10
-        color: Theme.popupBackground
-        border.color: Theme.popupBorder
-    }
-
     contentItem: ColumnLayout {
-        id: content
         spacing: 0
 
         Item {
@@ -72,8 +55,7 @@ T.Popup {
 
             Icon {
                 id: searchIcon
-                x: 18
-                anchors.verticalCenter: parent.verticalCenter
+                anchors { left: parent.left; leftMargin: 18; verticalCenter: parent.verticalCenter }
                 path: Icons.search
                 size: 18
                 color: Theme.textSecondary
@@ -96,7 +78,7 @@ T.Popup {
                 font.family: Theme.fontFamily
                 font.pixelSize: 15
                 Accessible.role: Accessible.EditableText
-                Accessible.name: "Search chats"
+                Accessible.name: qsTrId("search-chats")
 
                 onTextEdited: popup.refresh()
                 Keys.onUpPressed: popup.move(-1)
@@ -107,7 +89,7 @@ T.Popup {
                 UiText {
                     anchors.fill: parent
                     verticalAlignment: Text.AlignVCenter
-                    text: "Search chats"
+                    text: qsTrId("search-chats")
                     color: Theme.textSecondary
                     font.pixelSize: 15
                     visible: field.length === 0 && field.preeditText.length === 0
@@ -141,21 +123,21 @@ T.Popup {
                 required property var modelData
                 readonly property bool highlighted: index === popup.highlighted
                 readonly property color contentColor: highlighted ? Theme.selectedText : Theme.textPrimary
+                readonly property string title: modelData.title !== "" ? modelData.title : qsTrId("new-chat")
 
-                x: 6
+                x: 6  // the same margin on both sides, so also right for right-to-left
                 width: resultList.width - 12
                 height: 36
                 radius: 6
                 color: highlighted ? Theme.itemSelected : "transparent"
 
                 Accessible.role: Accessible.ListItem
-                Accessible.name: modelData.title
+                Accessible.name: title
                 Accessible.onPressAction: popup.choose(index)
 
                 Icon {
                     id: resultIcon
-                    x: 12
-                    anchors.verticalCenter: parent.verticalCenter
+                    anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
                     path: result.modelData.pinned ? Icons.pin : Icons.chat
                     color: result.contentColor
                 }
@@ -163,20 +145,30 @@ T.Popup {
                     anchors {
                         left: resultIcon.right
                         leftMargin: 12
-                        right: parent.right
+                        right: projectDot.visible ? projectDot.left : parent.right
                         rightMargin: 12
                         verticalCenter: parent.verticalCenter
                     }
-                    text: result.modelData.title
+                    text: result.title
                     color: result.contentColor
                     elide: Text.ElideRight
                 }
-
-                HoverHandler {
-                    onHoveredChanged: if (hovered) popup.highlighted = result.index
+                Rectangle {
+                    id: projectDot
+                    anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
+                    width: 6
+                    height: 6
+                    radius: 3
+                    color: Theme.projectColor(result.modelData.projectColor)
+                    visible: result.modelData.projectColor !== ""
                 }
-                TapHandler {
-                    onTapped: popup.choose(result.index)
+
+                // Keeps the click, so nothing under the dialog gets it too
+                MouseArea {
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onEntered: popup.highlighted = result.index
+                    onClicked: popup.choose(result.index)
                 }
             }
         }
@@ -186,7 +178,7 @@ T.Popup {
             Layout.margins: 20
             visible: popup.results.length === 0
             horizontalAlignment: Text.AlignHCenter
-            text: field.text.trim() === "" ? "No chats yet" : "No chats match"
+            text: field.text.trim() === "" ? qsTrId("no-chats-yet") : qsTrId("no-chats-match")
             color: Theme.textSecondary
         }
     }
