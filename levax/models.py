@@ -129,6 +129,10 @@ RECOMMENDED_VISION = ["qwen3-vl:4b-instruct", "qwen3-vl:2b-instruct"]
 # Suggested as well on every Mac it runs on comfortably: small and quick,
 # for questions about pictures
 RECOMMENDED_PICTURES = "moondream:latest"
+# Made to read pictures and documents, and weak at the rest: asked anything
+# else, they make things up and go round in circles. A message without a
+# picture goes to another model (assistant.py).
+PICTURE_MODELS = ("moondream", "granite3.2-vision")
 # The model to suggest for Code mode: the first of these that runs
 # comfortably, with room to spare for the code editor and the browser
 RECOMMENDED_CODE = ["qwen3-coder:30b", "qwen2.5-coder:14b", "qwen2.5-coder:7b", "qwen2.5-coder:3b",
@@ -527,6 +531,11 @@ class ModelManager(QObject):
         """A model's name as people read it."""
         return self._name(model_id) if model_id else ""
 
+    def for_pictures(self, model_id: str) -> bool:
+        """Whether the model is made only to read pictures (Moondream,
+        Granite Vision)."""
+        return model_id.lower().startswith(PICTURE_MODELS)
+
     def text_models(self, model_id: str) -> list[str]:
         """Downloaded chat models that could answer in model_id's place a
         message without a picture, best first: the one recommended for this
@@ -534,8 +543,8 @@ class ModelManager(QObject):
         smallest first. Then, for want of those, the models for code: they
         know far more than a model for pictures."""
         def ordered(purpose: str) -> list[str]:
-            own = [model["modelId"] for model in self._picker
-                   if model["purpose"] == purpose and model["modelId"] != model_id]
+            own = [model["modelId"] for model in self._picker if model["purpose"] == purpose
+                   and model["modelId"] != model_id and not self.for_pictures(model["modelId"])]
             size = {id_: self._found.get(id_, 0) for id_ in own}
             best = [self._recommended_chat] if self._recommended_chat in own else []
             roomy = sorted((id_ for id_ in own if comfortable(size[id_], self._memory)),

@@ -272,12 +272,13 @@ class Assistant(QObject):
         try:
             address = await self._models.engine_address()
             capabilities = await self._models.capabilities(model)
-            # Moondream only knows pictures: asked anything else, it makes
-            # things up. A message without a picture goes to a chat model.
-            if prompt_only(self._models.template(model)) and not self._latest_has_picture(chat_id):
+            # Moondream and Granite Vision only know pictures: asked anything
+            # else, they make things up. A message without a picture goes to
+            # a chat model, or else to one for code.
+            if self._for_pictures(model) and not self._latest_has_picture(chat_id):
                 for other in self._models.text_models(model):
                     other_capabilities = await self._models.capabilities(other)
-                    if not prompt_only(self._models.template(other)):
+                    if not self._for_pictures(other):
                         log(f"{model} only reads pictures; {other} answers a message without one")
                         model, capabilities = other, other_capabilities
                         break
@@ -290,9 +291,11 @@ class Assistant(QObject):
             if personality:
                 system = PERSONALITY.format(personality) + system
             tools = []
-            # Mac control, in Chat mode: in Code mode, models write code for it instead
+            # Mac control, in Chat mode: in Code mode, models write code for it
+            # instead. Not for a model made for pictures: the tools only
+            # confuse it, and what it is asked to do goes to another model.
             if (not code and self._computer is not None and self._computer.on
-                    and capabilities and "tools" in capabilities):
+                    and capabilities and "tools" in capabilities and not self._for_pictures(model)):
                 tools = self._computer.tools
                 system += mac.INSTRUCTIONS
             # A model whose template has no place for instructions (Moondream)
@@ -445,6 +448,11 @@ class Assistant(QObject):
             self._pictures[key] = await asyncio.to_thread(picture_for_model, path)
         return self._pictures[key]
 
+    def _for_pictures(self, model: str) -> bool:
+        """Whether the model is made only to read pictures: Moondream,
+        Granite Vision, or one whose template has room only for a question."""
+        return self._models.for_pictures(model) or bool(prompt_only(self._models.template(model)))
+
     def _latest_has_picture(self, chat_id: str) -> bool:
         """Whether the user's latest message in the chat has a picture."""
         latest = next((message for message in reversed(self._chats.history(chat_id))
@@ -489,6 +497,7 @@ class Assistant(QObject):
         calls = []
         tools = {tool["function"]["name"] for tool in body.get("tools", [])}
         shown = 0  # of written; what may be a tool call written out isn't shown yet
+        looped = False  # it went round in circles, and was stopped
         timeout = httpx.Timeout(None, connect=10)  # loading a big model takes a while
         async with httpx.AsyncClient(timeout=timeout) as http:
             path = "/api/generate" if "prompt" in body else "/api/chat"  # a prompt written here, or a chat
@@ -517,12 +526,34 @@ class Assistant(QObject):
                     if upto > shown:
                         self._show_written(written[shown:upto])
                         shown = upto
+                        reply = self._text + self._unshown
+                        cut = loop_cut(reply)
+                        if cut >= 0:
+                            # Leaving stops the model writing
+                            log(f"{body.get('model')} went round in circles; stopped after "
+                                f"{len(reply)} characters and kept {cut}")
+                            self._cut(cut)
+                            looped = True
+                            break
+        if looped:
+            return written[:shown], calls
         if shown < len(written):
             found = written_tool_calls(written[shown:], tools) if written[shown:].strip() else []
             if found:
                 return written[:shown], calls + found
             self._show_written(written[shown:])
         return written, calls
+
+    def _cut(self, length: int) -> None:
+        """Cuts the reply back to its first length characters, those on
+        screen too."""
+        keep = (self._text + self._unshown)[:length].rstrip()
+        if len(keep) >= len(self._text):
+            self._unshown = keep[len(self._text):]
+        else:
+            self._text = keep
+            self._unshown = ""
+            self.textChanged.emit()
 
     def _show_written(self, content: str) -> None:
         if self._new_round:
@@ -587,6 +618,126 @@ def latest_only(history: list[dict]) -> dict | None:
     if pictures:
         message["images"] = pictures
     return message
+
+
+# Small models sometimes go round in circles, writing the same sentence
+# again and again until they fill their context (Granite Vision wrote one
+# 49 times). LEVAx stops them and keeps it once. A long stretch (a
+# sentence) is a loop once it comes LOOP_TIMES times in a row; a short one
+# (a line of a song's chorus may come three times) LOOP_TIMES_SHORT times
+# and LOOP_WORDS words or LOOP_CHARACTERS characters in all. Code repeats
+# itself more (a game's map of rows of zeros): there, only the same lines
+# LOOP_TIMES_IN_CODE times in a row.
+LOOP_TIMES = 3
+LOOP_TIMES_SHORT = 5
+LOOP_LONG_WORDS = 12       # a stretch of this many words is a long one...
+LOOP_LONG_CHARACTERS = 60  # ...or, without spaces (Chinese, Japanese), of this many characters
+LOOP_WORDS = 24
+LOOP_CHARACTERS = 150
+LOOP_TIMES_IN_CODE = 50
+LOOP_LOOK = 4000           # characters at the end of a reply that are looked at
+LOOP_LONGEST_WORDS = 80    # the longest stretch looked for, in words...
+LOOP_LONGEST_CHARACTERS = 400  # ...in characters...
+LOOP_LONGEST_LINES = 10    # ...and in lines of code
+LOOP_WORD = re.compile(r"\w+")
+LIST_NUMBER = re.compile(r"(?:^|\n)[ \t]*\d+[.)]")  # "2." starting a line: numbered loops count
+LIST_MARK = re.compile(r"\n[ \t]*(?:[-*+•]|\d+[.)])[ \t]+$")
+SENTENCE_END = re.compile(r"[。！？]|[.!?…][\"'”’)\]*_]*(?=\s|$)|\n")
+ENDS_SENTENCE = re.compile(r"(?:[。！？]|[.!?…][\"'”’)\]*_]*|\n)\s*$")
+
+
+def loop_cut(text: str) -> int:
+    """Where to cut a reply that has started going round in circles: after
+    the first time round, at the end of a sentence. -1 if it hasn't."""
+    if _in_code(text, len(text)):
+        return _code_loop_cut(text)
+    start = max(0, len(text) - LOOP_LOOK)
+    tail = text[start:]
+    cuts = []
+    # Word by word, so that punctuation and numbered lists don't hide a loop
+    numbers = {match.end() - 1 for match in LIST_NUMBER.finditer(tail)}
+    words = [(start + match.start(), match.group().lower()) for match in LOOP_WORD.finditer(tail)
+             if match.end() not in numbers]
+    if words and text[-1:].isalnum():
+        words.pop()  # the last word may not be finished
+    tokens = [word for _, word in words]
+    count = len(tokens)
+    for period in range(1, min(LOOP_LONGEST_WORDS, count // LOOP_TIMES) + 1):
+        times = (LOOP_TIMES if period >= LOOP_LONG_WORDS
+                 else max(LOOP_TIMES_SHORT, -(-LOOP_WORDS // period)))
+        if times * period > count:
+            continue
+        stretch = tokens[count - times * period:]
+        if stretch[period:] != stretch[:-period]:
+            continue
+        first = count - times * period
+        while first > 0 and tokens[first - 1] == tokens[first - 1 + period]:
+            first -= 1
+        if _in_code(text, words[first][0]):
+            continue
+        cuts.append(_sentence_cut(text, words[first + period][0], words[first + 2 * period][0]))
+        break
+    # Character by character, for writing without spaces, and symbols
+    for period in range(1, LOOP_LONGEST_CHARACTERS + 1):
+        times = (LOOP_TIMES if period >= LOOP_LONG_CHARACTERS
+                 else max(LOOP_TIMES_SHORT, -(-LOOP_CHARACTERS // period)))
+        length = times * period
+        if length > len(tail):
+            continue
+        stretch = tail[-length:]
+        if stretch[period:] != stretch[:-period] or not stretch[:period].strip():
+            continue
+        first = len(text) - length
+        while first > start and text[first - 1] == text[first - 1 + period]:
+            first -= 1
+        if _in_code(text, first):
+            continue
+        cuts.append(_sentence_cut(text, first + period, first + 2 * period))
+        break
+    return min(cuts) if cuts else -1
+
+
+def _code_loop_cut(text: str) -> int:
+    """loop_cut for code being written: the same lines LOOP_TIMES_IN_CODE
+    times in a row, kept once."""
+    begins = text.rfind("```")
+    lines = text[begins:].split("\n")[1:-1]  # whole lines, after the fence's own
+    offsets = []
+    offset = begins + len(text[begins:].split("\n")[0]) + 1
+    for line in lines:
+        offsets.append(offset)
+        offset += len(line) + 1
+    keys = [line.strip() for line in lines]
+    for period in range(1, LOOP_LONGEST_LINES + 1):
+        length = LOOP_TIMES_IN_CODE * period
+        if length > len(keys):
+            break
+        stretch = keys[-length:]
+        if stretch[period:] == stretch[:-period] and any(len(key) > 2 for key in stretch[:period]):
+            first = len(keys) - length
+            while first > 0 and keys[first - 1] == keys[first - 1 + period]:
+                first -= 1
+            return len(text[:offsets[first + period]].rstrip())
+    return -1
+
+
+def _in_code(text: str, position: int) -> bool:
+    """Whether position in Markdown text is inside a fenced code block."""
+    return text.count("```", 0, position) % 2 == 1
+
+
+def _sentence_cut(text: str, second: int, third: int) -> int:
+    """Where to end a reply whose loop goes round the second time at
+    second, and the third at third: there, if a sentence or line ends
+    there; or else where the sentence the first time round ended in ends,
+    if before third; or else there anyway."""
+    mark = LIST_MARK.search(text, 0, second)  # "- " or "2. " in front of it
+    if mark:
+        second = mark.start() + 1
+    if ENDS_SENTENCE.search(text, 0, second) or not text[:second].strip():
+        return len(text[:second].rstrip())
+    found = SENTENCE_END.search(text, second, third)
+    return found.end() if found else len(text[:second].rstrip())
 
 
 def maybe_tool_call(text: str) -> bool:
