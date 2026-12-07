@@ -26,24 +26,34 @@ T.AbstractButton {
         color: control.filled ? (control.enabled ? Theme.accent : Theme.fillDisabled)
              : control.down ? Theme.itemPressed
              : control.hovered || control.checked ? Theme.itemHover
-             : "transparent"
+             : Qt.alpha(Theme.itemHover, 0)  // fades in from clear, not from black
         border.width: control.visualFocus ? 2
                     : Theme.highContrast && (control.hovered || control.filled) ? 1
                     : 0
         border.color: control.visualFocus ? Theme.focusRing
                     : control.filled && !control.enabled ? Theme.textSecondary
                     : Theme.hoverBorder
+        scale: control.down ? Theme.pressedScale : 1
+
+        Behavior on color { ColorAnimation { duration: Theme.quick } }
+        Behavior on scale { NumberAnimation { duration: Theme.press; easing.type: Easing.OutCubic } }
 
         // Darkens or lightens a filled button under the pointer
         Rectangle {
             anchors.fill: parent
             radius: parent.radius
             visible: control.filled && control.enabled && !Theme.highContrast
-            color: control.down ? "#26000000" : control.hovered ? "#1affffff" : "transparent"
+            color: control.down ? "#26000000" : control.hovered ? "#1affffff" : "#00ffffff"
+
+            Behavior on color { ColorAnimation { duration: Theme.quick } }
         }
     }
 
     contentItem: Item {
+        scale: control.down ? Theme.pressedScale : 1
+
+        Behavior on scale { NumberAnimation { duration: Theme.press; easing.type: Easing.OutCubic } }
+
         Icon {
             anchors.centerIn: parent
             size: control.iconSize

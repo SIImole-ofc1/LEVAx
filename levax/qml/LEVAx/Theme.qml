@@ -59,6 +59,9 @@ QtObject {
     // How long movements take, in milliseconds: small things such as a menu
     // fading in, and larger ones such as a dialog growing into place
     readonly property int quick: 120
+    // A button pressed in: how small it gets, and how fast
+    readonly property real pressedScale: 0.94
+    readonly property int press: 140
     readonly property int moderate: 220
 
     // A project's colour ("blue", "green", ...), for its icon and marks

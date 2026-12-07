@@ -522,6 +522,29 @@ class ModelManager(QObject):
     def codeModelSeesImages(self):
         return bool(self.codeModel) and self.sees_images(self.codeModel)
 
+    @Slot(str, result=str)
+    def nameOf(self, model_id: str) -> str:
+        """A model's name as people read it."""
+        return self._name(model_id) if model_id else ""
+
+    def text_models(self, model_id: str) -> list[str]:
+        """Downloaded chat models that could answer in model_id's place a
+        message without a picture, best first: the one recommended for this
+        Mac; the biggest that leave room for other apps; the rest that fit,
+        smallest first. Then, for want of those, the models for code: they
+        know far more than a model for pictures."""
+        def ordered(purpose: str) -> list[str]:
+            own = [model["modelId"] for model in self._picker
+                   if model["purpose"] == purpose and model["modelId"] != model_id]
+            size = {id_: self._found.get(id_, 0) for id_ in own}
+            best = [self._recommended_chat] if self._recommended_chat in own else []
+            roomy = sorted((id_ for id_ in own if comfortable(size[id_], self._memory)),
+                           key=lambda id_: size[id_], reverse=True)
+            fitting = sorted((id_ for id_ in own if fit(size[id_], self._memory) == "fits"),
+                             key=lambda id_: size[id_])
+            return best + roomy + fitting
+        return list(dict.fromkeys(ordered("chat") + ordered("code")))
+
     @Slot(str)
     def choose(self, model_id: str) -> None:
         """The model for chats."""

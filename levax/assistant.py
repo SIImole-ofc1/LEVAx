@@ -159,6 +159,9 @@ class Assistant(QObject):
         self._show_later: asyncio.TimerHandle | None = None
         self._thinking = False
         self._error = ""
+        self._model = ""  # the model writing the reply
+        self._started_at = 0.0  # when the reply began (time.time())
+        self._thought = 0.0  # seconds until its first words
         self._pictures: dict[tuple[str, float], str] = {}  # made for the model already
         self._personality = QSettings().value(PERSONALITY_KEY, "", str)[:PERSONALITY_LENGTH]
 
@@ -203,6 +206,18 @@ class Assistant(QObject):
         """The model is thinking: nothing written yet."""
         return self._thinking
 
+    @Property(float, notify=changed)
+    def startedAt(self):
+        """When the reply began, in milliseconds since 1970, to count how
+        long LEVAx thinks."""
+        return self._started_at * 1000
+
+    @Property(str, notify=changed)
+    def model(self):
+        """The model writing the reply: the one chosen, or, for a message
+        without a picture to a model that only reads pictures, a chat model."""
+        return self._model
+
     @Property(str, notify=changed)
     def error(self):
         """Why the last reply didn't come: "noModel" (none downloaded) or
@@ -234,6 +249,9 @@ class Assistant(QObject):
         self.actionsChanged.emit()
         self._thinking = True
         self._error = ""
+        self._model = model
+        self._started_at = time.time()
+        self._thought = 0.0
         self._task = asyncio.ensure_future(self._reply(chat_id, model, spoken, code))
         self.changed.emit()
         self.textChanged.emit()
@@ -254,6 +272,18 @@ class Assistant(QObject):
         try:
             address = await self._models.engine_address()
             capabilities = await self._models.capabilities(model)
+            # Moondream only knows pictures: asked anything else, it makes
+            # things up. A message without a picture goes to a chat model.
+            if prompt_only(self._models.template(model)) and not self._latest_has_picture(chat_id):
+                for other in self._models.text_models(model):
+                    other_capabilities = await self._models.capabilities(other)
+                    if not prompt_only(self._models.template(other)):
+                        log(f"{model} only reads pictures; {other} answers a message without one")
+                        model, capabilities = other, other_capabilities
+                        break
+            if model != self._model:
+                self._model = model
+                self.changed.emit()
             sees = "vision" in capabilities if capabilities else self._models.sees_images(model)
             system = (CODE_SYSTEM if code else SYSTEM) + (SEES_IMAGES if sees else NO_IMAGES) + (SPOKEN if spoken else "")
             personality = self._personality.strip()
@@ -336,9 +366,11 @@ class Assistant(QObject):
             self._error = "failed"
         finally:
             self._show()
+            if self._thinking:  # no words: it thought all along
+                self._thought = time.time() - self._started_at
             text = self._text.strip()
             if text or self._actions:
-                self._chats.addReply(chat_id, text, model, self._actions)
+                self._chats.addReply(chat_id, text, model, self._actions, self._thought)
             self._actions = []
             self.actionsChanged.emit()
             self._task = None
@@ -413,6 +445,12 @@ class Assistant(QObject):
             self._pictures[key] = await asyncio.to_thread(picture_for_model, path)
         return self._pictures[key]
 
+    def _latest_has_picture(self, chat_id: str) -> bool:
+        """Whether the user's latest message in the chat has a picture."""
+        latest = next((message for message in reversed(self._chats.history(chat_id))
+                       if message["role"] == "user"), None)
+        return latest is not None and any(file["image"] for file in latest["files"])
+
     def _answered(self) -> bool:
         """Whether the reply has something: text (shown or about to be) or
         something done on the Mac."""
@@ -438,6 +476,7 @@ class Assistant(QObject):
         self._shown_at = time.monotonic()
         if self._thinking:
             self._thinking = False
+            self._thought = time.time() - self._started_at
             self.changed.emit()
         self._text += content
         self.textChanged.emit()

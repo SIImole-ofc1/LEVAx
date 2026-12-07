@@ -64,7 +64,7 @@ UiDialog {
             Layout.preferredHeight: Math.min(contentHeight, 300)
             visible: count > 0
             clip: true
-            boundsBehavior: Flickable.StopAtBounds
+            boundsBehavior: Flickable.OvershootBounds  // springs back at the ends, as on macOS
             model: picker.chatStore.projects
             T.ScrollBar.vertical: ThinScrollBar { }
 

@@ -39,7 +39,7 @@ CHAT_ROLES = ["chatId", "title", "pinned", "projectId", "projectColor", "mode"]
 # shows the chats of the mode LEVAx is in.
 MODES = ("chat", "code")
 MODE_KEY = "chats/mode"  # the mode LEVAx was last in
-MESSAGE_ROLES = ["key", "role", "text", "time", "replyModel", "attachments", "actions"]
+MESSAGE_ROLES = ["key", "role", "text", "time", "replyModel", "thought", "attachments", "actions"]
 PROJECT_ROLES = ["projectId", "name", "description", "colorName", "pinned", "archived",
                  "chatCount"]
 
@@ -329,9 +329,11 @@ class ChatStore(QObject):
         self._changed()
         self._show_messages()
 
-    def addReply(self, chat_id: str, text: str, model: str, actions: list | None = None) -> None:
+    def addReply(self, chat_id: str, text: str, model: str, actions: list | None = None,
+                 thought: float = 0.0) -> None:
         """Adds LEVAx's reply to a chat, the open one or not, with what it
-        did on the Mac ({kind, detail}), if anything."""
+        did on the Mac ({kind, detail}), if anything, and how many seconds
+        the model thought before its first words."""
         chat = self._find(chat_id)
         actions = [{"kind": str(action.get("kind", "")), "detail": str(action.get("detail", ""))}
                    for action in actions or [] if isinstance(action, dict)]
@@ -339,7 +341,8 @@ class ChatStore(QObject):
             return
         now = time.time()
         chat["messages"].append({"role": "assistant", "text": text, "time": now, "attachments": [],
-                                 "model": model, **({"actions": actions} if actions else {})})
+                                 "model": model, **({"actions": actions} if actions else {}),
+                                 **({"thought": round(thought, 1)} if thought > 0 else {})})
         chat["updated"] = now
         self._save()
         if chat is self._current:
@@ -522,6 +525,7 @@ class ChatStore(QObject):
     def _message_for_qml(self, chat_id, index, message):
         return {"key": f"{chat_id}/{index}", "role": message["role"], "text": message["text"],
                 "time": message["time"], "replyModel": message.get("model", ""),
+                "thought": message.get("thought", 0.0),
                 "actions": message.get("actions", []), "attachments": [{
             "name": file["name"],
             "size": file["size"],
@@ -635,6 +639,8 @@ class ChatStore(QObject):
                 "messages": [{
                     "role": "assistant" if message.get("role") == "assistant" else "user",
                     **({"model": str(message["model"])} if message.get("model") else {}),
+                    **({"thought": float(message["thought"])}
+                       if isinstance(message.get("thought"), (int, float)) and message["thought"] > 0 else {}),
                     "text": str(message.get("text", "")),
                     "time": float(message.get("time", 0)),
                     **({"actions": [{"kind": str(action.get("kind", "")), "detail": str(action.get("detail", ""))}

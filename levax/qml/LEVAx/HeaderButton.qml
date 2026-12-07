@@ -50,10 +50,13 @@ T.AbstractButton {
 
     background: Rectangle {
         radius: 6
-        color: !control.enabled ? "transparent"
-             : control.down ? Theme.itemPressed
-             : control.hovered ? Theme.itemHover
-             : "transparent"
+        color: control.enabled && control.down ? Theme.itemPressed
+             : control.enabled && control.hovered ? Theme.itemHover
+             : Qt.alpha(Theme.itemHover, 0)  // fades in from clear, not from black
+        scale: control.down ? 0.97 : 1
+
+        Behavior on color { ColorAnimation { duration: Theme.quick } }
+        Behavior on scale { NumberAnimation { duration: Theme.press; easing.type: Easing.OutCubic } }
         border.width: control.visualFocus ? 2 : Theme.highContrast && control.enabled && control.hovered ? 1 : 0
         border.color: control.visualFocus ? Theme.focusRing : Theme.hoverBorder
     }

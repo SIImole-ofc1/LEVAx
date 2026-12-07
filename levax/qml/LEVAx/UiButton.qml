@@ -27,7 +27,11 @@ T.Button {
     Keys.onEnterPressed: clicked()
 
     contentItem: Item {
+        scale: control.down ? 0.97 : 1
         implicitWidth: row.implicitWidth
+
+        Behavior on scale { NumberAnimation { duration: Theme.press; easing.type: Easing.OutCubic } }
+
         implicitHeight: row.implicitHeight
 
         Row {
@@ -62,6 +66,10 @@ T.Button {
                     : control.danger && control.enabled ? Theme.danger
                     : control.accent && control.enabled ? Theme.accent
                     : Theme.controlBorder
+        scale: control.down ? 0.97 : 1
+
+        Behavior on color { ColorAnimation { duration: Theme.quick } }
+        Behavior on scale { NumberAnimation { duration: Theme.press; easing.type: Easing.OutCubic } }
 
         // Darkens or lightens the button under the pointer
         Rectangle {
@@ -72,7 +80,9 @@ T.Button {
                    ? (control.down ? "#26000000" : control.hovered ? "#1affffff" : "transparent")
                    : control.down ? (Theme.dark ? "#0dffffff" : "#14000000")
                    : control.hovered ? (Theme.dark ? "#14ffffff" : "#0a000000")
-                   : "transparent"
+                   : Theme.dark ? "#00ffffff" : "#00000000"
+
+            Behavior on color { ColorAnimation { duration: Theme.quick } }
         }
     }
 }

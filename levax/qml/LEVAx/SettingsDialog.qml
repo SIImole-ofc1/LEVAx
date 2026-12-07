@@ -613,7 +613,7 @@ UiDialog {
                             objectName: "voiceList"
                             anchors { fill: parent; margins: 4 }
                             clip: true
-                            boundsBehavior: Flickable.StopAtBounds
+                            boundsBehavior: Flickable.OvershootBounds  // springs back at the ends, as on macOS
                             model: dialog.speech.voices
                             T.ScrollBar.vertical: ThinScrollBar { }
                             Accessible.role: Accessible.List
@@ -772,7 +772,7 @@ UiDialog {
                             objectName: "languageList"
                             anchors { fill: parent; margins: 4 }
                             clip: true
-                            boundsBehavior: Flickable.StopAtBounds
+                            boundsBehavior: Flickable.OvershootBounds  // springs back at the ends, as on macOS
                             activeFocusOnTab: true
                             currentIndex: -1
                             model: dialog.shownLanguages
@@ -862,7 +862,7 @@ UiDialog {
                     id: appearancePage
                     contentHeight: appearanceColumn.implicitHeight + 48
                     clip: true
-                    boundsBehavior: Flickable.StopAtBounds
+                    boundsBehavior: Flickable.OvershootBounds  // springs back at the ends, as on macOS
                     T.ScrollBar.vertical: ThinScrollBar { }
 
                     ColumnLayout {
@@ -921,7 +921,7 @@ UiDialog {
                     id: modelsPage
                     contentHeight: modelsColumn.implicitHeight + 48
                     clip: true
-                    boundsBehavior: Flickable.StopAtBounds
+                    boundsBehavior: Flickable.OvershootBounds  // springs back at the ends, as on macOS
                     T.ScrollBar.vertical: ThinScrollBar { }
 
                     ColumnLayout {
@@ -977,7 +977,7 @@ UiDialog {
                     id: aboutPage
                     contentHeight: aboutColumn.implicitHeight + 48
                     clip: true
-                    boundsBehavior: Flickable.StopAtBounds
+                    boundsBehavior: Flickable.OvershootBounds  // springs back at the ends, as on macOS
                     T.ScrollBar.vertical: ThinScrollBar { }
 
                     ColumnLayout {

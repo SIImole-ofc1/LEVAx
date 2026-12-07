@@ -25,6 +25,24 @@ Item {
     readonly property real columnWidth: Math.min(width - 48, 720)
     readonly property string chatId: chatStore.currentChatId
     readonly property bool codeMode: chatStore.mode === "code"  // in Code mode: chats about writing code
+    // The model chosen for this chat; a reply by another says which
+    readonly property string chosenModel: codeMode ? models.codeModel : models.currentModel
+    // The time now, while LEVAx thinks, to count how long it does
+    property real now: 0
+
+    // A time in whole seconds, as "4 s" or "1 min 5 s"
+    function duration(seconds) {
+        return seconds < 60 ? qsTrId("duration-seconds").arg(seconds)
+                            : qsTrId("duration-minutes").arg(Math.floor(seconds / 60)).arg(seconds % 60)
+    }
+
+    Timer {
+        interval: 250
+        repeat: true
+        triggeredOnStart: true
+        running: page.replying && page.assistant.thinking
+        onTriggered: page.now = Date.now()
+    }
     // LEVAx is replying in this chat
     readonly property bool replying: assistant.busy && assistant.chatId === chatId && chatId !== ""
     property bool voiceActive: false
@@ -157,7 +175,7 @@ Item {
             spacing: 12
             topMargin: 12
             bottomMargin: 12
-            boundsBehavior: Flickable.StopAtBounds
+            boundsBehavior: Flickable.OvershootBounds  // springs back at the ends, as on macOS
             model: page.chatStore.messages
             // Messages just out of sight are made ahead, so scrolling stays smooth
             cacheBuffer: 1200
@@ -183,12 +201,36 @@ Item {
             // sight: bring it back, unless the user is reading further up.
             // Messages made above the view as the user scrolls up grow the
             // content too, but not below the view: those are left alone.
+            // A reply being written grows a line or two at a time: the view
+            // glides after it rather than jumping.
             function keepLatestInView() {
-                if (following && !userScrolling && belowView > 1)
+                if (!following || userScrolling || belowView <= 1)
+                    return
+                if (page.replying && belowView < height / 2) {
+                    followGlide.stop()
+                    followGlide.from = contentY
+                    followGlide.to = originY + contentHeight - height
+                    followGlide.start()
+                } else {
+                    followGlide.stop()
                     positionViewAtEnd()
+                }
             }
             onCountChanged: Qt.callLater(keepLatestInView)
             onContentHeightChanged: Qt.callLater(keepLatestInView)
+            // The user's own scrolling wins
+            onUserScrollingChanged: {
+                if (userScrolling)
+                    followGlide.stop()
+            }
+
+            NumberAnimation {
+                id: followGlide
+                target: messageList
+                property: "contentY"
+                duration: 200
+                easing.type: Easing.OutCubic
+            }
 
             NumberAnimation {
                 id: toLatest
@@ -255,6 +297,25 @@ Item {
                                 }
                             }
                         }
+                        // How long it has been thinking
+                        UiText {
+                            objectName: "thinkingTime"
+                            anchors.verticalCenter: parent.verticalCenter
+                            leftPadding: 6
+                            rightPadding: 6
+                            text: page.duration(Math.max(0, Math.floor((page.now - page.assistant.startedAt) / 1000)))
+                            color: Theme.textSecondary
+                            font.pixelSize: 12
+                        }
+                    }
+                    UiText {
+                        objectName: "replyingModel"
+                        width: parent.width
+                        visible: page.replying && page.assistant.model !== "" && page.assistant.model !== page.chosenModel
+                        text: qsTrId("answered-by").arg(page.models.nameOf(page.assistant.model))
+                        color: Theme.textSecondary
+                        font.pixelSize: 12
+                        elide: Text.ElideRight
                     }
                     RowLayout {
                         width: parent.width
@@ -294,6 +355,8 @@ Item {
                 required property real time
                 required property var attachments
                 required property var actions
+                required property string replyModel
+                required property real thought
                 readonly property bool fromLevax: role === "assistant"
                 readonly property var files: attachments
                 readonly property var pictures: files.filter(file => file.image)
@@ -352,6 +415,21 @@ Item {
                             text: reading ? qsTrId("stop-reading") : qsTrId("read-aloud")
                             toolTip: text
                             onClicked: page.readAloud(message.time, message.text)
+                        }
+                        // How long it thought; which model answered, if not the one chosen
+                        UiText {
+                            objectName: "replyInfo"
+                            anchors.verticalCenter: parent.verticalCenter
+                            leftPadding: 6
+                            rightPadding: 6
+                            visible: text !== ""
+                            text: !message.fromLevax ? "" : [
+                                message.thought > 0 ? qsTrId("thought-for").arg(page.duration(Math.max(1, Math.round(message.thought)))) : "",
+                                message.replyModel !== "" && message.replyModel !== page.chosenModel
+                                    ? qsTrId("answered-by").arg(page.models.nameOf(message.replyModel)) : ""
+                            ].filter(part => part !== "").join("  ·  ")
+                            color: Theme.textSecondary
+                            font.pixelSize: 12
                         }
                     }
                 }

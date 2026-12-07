@@ -35,7 +35,8 @@ Item {
         color: area.pressed ? Theme.itemPressed
              : item.selected ? Theme.itemSelected
              : hover.hovered ? Theme.itemHover
-             : "transparent"
+             : Qt.alpha(Theme.itemHover, 0)  // fades in from clear, not from black
+        Behavior on color { ColorAnimation { duration: Theme.quick } }
         // Keyboard focus ring; in high contrast, also an outline under the pointer
         border.width: item.activeFocus ? 2 : hover.hovered && !item.selected ? 1 : 0
         border.color: item.activeFocus ? Theme.focusRing : Theme.hoverBorder

@@ -50,7 +50,9 @@ Rectangle {
                 color: chosen ? Theme.accent
                      : area.pressed ? Theme.itemPressed
                      : area.containsMouse ? Theme.itemHover
-                     : "transparent"
+                     : Qt.alpha(Theme.itemHover, 0)  // fades in from clear, not from black
+
+                Behavior on color { ColorAnimation { duration: Theme.quick } }
                 border.width: !chosen && area.containsMouse ? 1 : 0
                 border.color: Theme.hoverBorder
 

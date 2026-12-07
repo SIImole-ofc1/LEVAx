@@ -50,7 +50,7 @@ Item {
         color: area.pressedButtons & Qt.LeftButton ? Theme.itemPressed
              : item.selected ? Theme.itemSelected
              : hover.hovered || item.menuOpen ? Theme.itemHover
-             : "transparent"
+             : Qt.alpha(Theme.itemHover, 0)  // fades in from clear, not from black
         border.width: item.activeFocus ? 2 : (hover.hovered || item.menuOpen) && !item.selected ? 1 : 0
         border.color: item.activeFocus ? Theme.focusRing : Theme.hoverBorder
 

@@ -109,7 +109,7 @@ Item {
                 topMargin: 4  // room for a card to rise under the pointer
                 bottomMargin: 24
                 clip: true
-                boundsBehavior: Flickable.StopAtBounds
+                boundsBehavior: Flickable.OvershootBounds  // springs back at the ends, as on macOS
                 model: page.showArchived ? page.chatStore.archivedProjects : page.chatStore.projects
                 T.ScrollBar.vertical: ThinScrollBar { }
 
@@ -355,7 +355,7 @@ Item {
                 }
                 contentHeight: chatColumn.implicitHeight + 24
                 clip: true
-                boundsBehavior: Flickable.StopAtBounds
+                boundsBehavior: Flickable.OvershootBounds  // springs back at the ends, as on macOS
                 T.ScrollBar.vertical: ThinScrollBar { }
 
                 Column {

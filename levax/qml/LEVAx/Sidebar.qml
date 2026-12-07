@@ -159,7 +159,7 @@ Item {
             Layout.topMargin: 8
             contentHeight: listColumn.implicitHeight
             clip: true
-            boundsBehavior: Flickable.StopAtBounds
+            boundsBehavior: Flickable.OvershootBounds  // springs back at the ends, as on macOS
             T.ScrollBar.vertical: ThinScrollBar { }
 
             Column {

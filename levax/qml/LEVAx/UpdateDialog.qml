@@ -252,7 +252,7 @@ UiDialog {
                 anchors { fill: parent; margins: 12 }
                 contentHeight: notes.implicitHeight
                 clip: true
-                boundsBehavior: Flickable.StopAtBounds
+                boundsBehavior: Flickable.OvershootBounds  // springs back at the ends, as on macOS
                 T.ScrollBar.vertical: ThinScrollBar { }
 
                 UiText {
