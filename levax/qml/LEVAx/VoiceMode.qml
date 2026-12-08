@@ -23,16 +23,37 @@ Item {
     signal modelsRequested()   // to get a chat model
 
     property bool muted: false
-    property string waiting: ""  // said while a reply was still stopping
+    property string waiting: ""      // said while a reply in the same chat was still stopping
+    property string replyChat: ""    // the chat voice mode's latest words went to
+    property string failure: ""      // why the reply to them didn't come (assistant.error), if it didn't
     // Why voice mode can't start: "listen" (no Speech to Text), "model"
     // (no chat model), or ""
     readonly property string missing: !speech.canListen ? "listen" : models.currentModel === "" ? "model" : ""
-    readonly property bool thinking: assistant.busy && !speech.speaking
+    // The reply to what the user said is being written, or waits its turn
+    readonly property bool replyPending: replyChat !== ""
+                                         && (assistant.busy && assistant.chatId === replyChat
+                                             || assistant.waiting[replyChat] !== undefined)
+    readonly property bool thinking: (replyPending || waiting !== "") && !speech.speaking
+    readonly property string failureText: {
+        switch (failure) {
+        case "": return ""
+        case "empty": return qsTrId("reply-empty")
+        case "memory": return qsTrId("reply-no-memory")
+        case "missing": return qsTrId("reply-model-missing").arg(models.nameOf(assistant.model))
+        case "engine": return qsTrId("reply-engine-stopped")
+        case "timeout": return qsTrId("reply-timeout")
+        case "tooLong": return qsTrId("reply-too-long")
+        case "noModel": return qsTrId("reply-needs-model")
+        default: return qsTrId("reply-failed")
+        }
+    }
     readonly property string status: {
         if (missing === "listen") return qsTrId("voice-needs-listen")
         if (missing === "model") return qsTrId("reply-needs-model")
+        if (speech.problem === "noMicrophone") return qsTrId("voice-no-microphone")
         if (speech.problem === "microphone") return qsTrId("voice-microphone-problem")
         if (muted) return qsTrId("voice-muted")
+        if (failureText !== "" && !speech.hearingVoice && !thinking) return failureText
         if (speech.speaking) return qsTrId("voice-speaking")
         if (thinking || speech.transcribing) return qsTrId("voice-thinking")
         return qsTrId("voice-listening")
@@ -40,6 +61,7 @@ Item {
 
     function start() {
         muted = false
+        failure = ""
         aurora.restart()
         if (missing !== "")
             return
@@ -49,21 +71,30 @@ Item {
 
     function end() {
         waiting = ""
+        failure = ""
+        replyChat = ""
         speech.stopListening()
         speech.stopSpeaking()
         muted = false
         ended()
     }
 
-    // Back to listening, unless muted or still busy
+    // What the user said goes into the chat, and LEVAx replies, aloud
+    function send(text) {
+        chatStore.sendMessage(text, [])
+        replyChat = chatStore.currentChatId
+        assistant.reply(true)
+    }
+
+    // Back to listening, unless muted or still busy with the reply
     function listenAgain() {
-        if (visible && !muted && !assistant.busy && !speech.speaking)
+        if (visible && !muted && !replyPending && waiting === "" && !speech.speaking)
             speech.pauseListening(false)
     }
 
     function interrupt() {
         speech.stopSpeaking()
-        assistant.stop()
+        assistant.stopChat(replyChat)
         listenAgain()
     }
 
@@ -82,37 +113,48 @@ Item {
         enabled: voice.visible
         function onHeard(text) {
             voice.speech.pauseListening(true)
-            if (voice.assistant.busy) {
+            voice.failure = ""
+            if (voice.assistant.busy && voice.assistant.chatId === voice.chatStore.currentChatId) {
                 // Once the reply stops, so the chat stays in order
                 voice.waiting = text
                 voice.assistant.stop()
                 return
             }
-            voice.chatStore.sendMessage(text, [])
-            voice.assistant.reply(true)
+            voice.send(text)
         }
         function onFinishedSpeaking() {
             voice.listenAgain()
         }
         // The user talked over LEVAx: it stopped speaking, and is listening
         function onInterrupted() {
-            voice.assistant.stop()
+            voice.assistant.stopChat(voice.replyChat)
         }
     }
     Connections {
         target: voice.assistant
         enabled: voice.visible
+        // Only the reply to what was said here is read aloud, not one
+        // written meanwhile in another chat
         function onPiece(text) {
-            voice.speech.feed(text)
+            if (voice.assistant.chatId === voice.replyChat)
+                voice.speech.feed(text)
         }
         function onFinished(complete) {
-            voice.speech.finish()
             if (voice.waiting !== "") {
                 const text = voice.waiting
                 voice.waiting = ""
-                voice.chatStore.sendMessage(text, [])
-                voice.assistant.reply(true)
+                voice.speech.stopSpeaking()  // nothing more of the reply stopped
+                voice.send(text)
                 return
+            }
+            if (voice.assistant.chatId === voice.replyChat) {
+                voice.speech.finish()
+                if (!complete && voice.assistant.error !== "") {
+                    // Say why there is no reply, rather than nothing
+                    voice.failure = voice.assistant.error
+                    if (voice.speech.canSpeak && !voice.muted)
+                        voice.speech.speak(voice.failureText)
+                }
             }
             voice.listenAgain()
         }

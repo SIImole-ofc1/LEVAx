@@ -140,6 +140,15 @@ RECOMMENDED_CODE = ["qwen3-coder:30b", "qwen2.5-coder:14b", "qwen2.5-coder:7b", 
                     "qwen2.5-coder:1.5b", "qwen2.5-coder:0.5b"]
 COMFORTABLE_SHARE = 0.8  # of what fits: a model that comfortable leaves room for other apps
 
+# Disk space left free after a download, for macOS and the other apps
+SPARE_SPACE = 2 * (1 << 30)
+# A voice model's archive and its unpacked files are on the disk at once
+VOICE_SPACE_FACTOR = 3
+# Seconds without a byte from a download before it counts as failed. Ollama
+# checks a big model for minutes after downloading it, saying nothing.
+PULL_PATIENCE = 900
+VOICE_PATIENCE = 60
+
 # A Mac's graphics can use about this much of its memory for a model
 MEMORY_SHARE = 0.7
 # A model needs about this much more than its download while it runs
@@ -578,10 +587,26 @@ class ModelManager(QObject):
     def download(self, model_id: str) -> None:
         if model_id in self._tasks or self._installed(model_id) or self._entry(model_id) is None:
             return
+        if not self._room_for(model_id):
+            log(f"not enough free disk space to download {model_id}")
+            self._states[model_id] = "noSpace"  # the list says so, with Try Again
+            self._refresh()
+            return
         self._states[model_id] = "downloading"
         self._progress[model_id] = 0.0
         self._refresh()
         self._tasks[model_id] = asyncio.ensure_future(self._download(model_id))
+
+    def _room_for(self, model_id: str) -> bool:
+        """Whether the disk has room for the model, with SPARE_SPACE left."""
+        size = self._entry(model_id)[3] * (VOICE_SPACE_FACTOR if self._is_voice(model_id) else 1)
+        folder = self._voice_folder if self._is_voice(model_id) else self._folder
+        while not folder.exists() and folder != folder.parent:
+            folder = folder.parent  # not made yet: the disk it will be on
+        try:
+            return shutil.disk_usage(folder).free >= size + SPARE_SPACE
+        except OSError:
+            return True  # can't tell: let the download say
 
     @Slot(str)
     def cancel(self, model_id: str) -> None:
@@ -742,7 +767,9 @@ class ModelManager(QObject):
                 await self._download_voice(model_id)
                 return
             await self._engine.start()
-            timeout = httpx.Timeout(None, connect=10)  # a big model takes as long as it takes
+            # A big model takes as long as it takes, but a download that
+            # stopped moving has failed
+            timeout = httpx.Timeout(PULL_PATIENCE, connect=10)
             async with httpx.AsyncClient(timeout=timeout) as http:
                 async with http.stream("POST", f"{self._engine.address}/api/pull",
                                        json={"model": model_id, "stream": True}) as response:
@@ -771,7 +798,8 @@ class ModelManager(QObject):
             log(f"stopped downloading {model_id}")
         except Exception as error:  # whatever it was, the download didn't work
             log(f"couldn't download {model_id}: {error!r}")
-            self._states[model_id] = "failed"  # the list says so, with Try Again
+            full = isinstance(error, OSError) and error.errno == 28 or "no space left" in str(error).lower()
+            self._states[model_id] = "noSpace" if full else "failed"  # the list says so, with Try Again
         else:
             self._states.pop(model_id, None)
         finally:
@@ -787,7 +815,7 @@ class ModelManager(QObject):
         to _download."""
         _, _, purpose, size, url = self._entry(model_id)
         self._voice_folder.mkdir(parents=True, exist_ok=True)
-        timeout = httpx.Timeout(None, connect=10)
+        timeout = httpx.Timeout(VOICE_PATIENCE, connect=10)  # a download that stopped moving has failed
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as http:
             if purpose == "listen" and not self.vad_path().is_file():
                 response = await http.get(VAD_URL)

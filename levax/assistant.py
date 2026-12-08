@@ -22,7 +22,7 @@ from PySide6.QtGui import QColor, QImage, QImageReader, QPainter
 
 from levax import computer as mac
 from levax.chats import ChatStore
-from levax.models import ModelManager
+from levax.models import ModelError, ModelManager
 
 SYSTEM = ("You are LEVAx, a helpful AI assistant in the LEVAx app. You run on the user's own Mac, without the "
           "internet, so you can't look things up online. Help with every ordinary request, including stories, "
@@ -79,10 +79,167 @@ TEXT_SUFFIXES = {".txt", ".md", ".markdown", ".rst", ".csv", ".tsv", ".json", ".
                  ".lua", ".pl", ".r", ".tex", ".srt", ".vtt"}
 SHOW_EVERY = 0.05  # seconds: the reply on screen is brought up to date at most this often
 REPLY_SHARE = 0.75  # of the model's context, the most the chat may take, leaving room for the reply
+# Seconds without a word from the engine before LEVAx stops waiting. Loading
+# a big model and reading a long chat can take minutes on a Mac short of
+# memory, and nothing comes meanwhile; but never this long.
+REPLY_PATIENCE = 600
+PICTURES_KEPT = 24  # pictures made for the model, kept for the next replies
+# Where LEVAx shortened a message for the model, so that it knows
+CUT_NOTE = "[…the rest was left out here: it is longer than this model can read at once]"
+
+# Why a reply failed, from what Ollama said
+TOO_LONG = re.compile(r"context length|context window|prompt is (?:too )?long|exceeds .*context", re.IGNORECASE)
+NO_MEMORY = re.compile(r"memory|alloc|\boom\b|killed|terminated|exited unexpectedly", re.IGNORECASE)
+MISSING = re.compile(r"model .*not found|no such model|try pulling", re.IGNORECASE)
+
+# About how many tokens a text takes, to see that a chat fits in what the
+# model reads at once: English and code about one for every 3 or 4
+# characters; Greek, Cyrillic, Hebrew and Arabic about one for every 2;
+# Chinese, Japanese, Korean, the Indian scripts, Thai and emoji about one
+# each. Guessing high only leaves out a little more of an old chat.
+WIDE_LETTERS = re.compile(r"[^\x00-ɏͰ-ۿ]")
+MIDDLE_LETTERS = re.compile(r"[Ͱ-ۿ]")
 
 
 def log(text: str) -> None:
     print(f"LEVAx: {text}", file=sys.stderr)
+
+
+def tokens_in(text: str) -> int:
+    """About how many tokens of a model text takes."""
+    if text.isascii():
+        return len(text) // 3
+    wide = len(WIDE_LETTERS.findall(text))
+    middle = len(MIDDLE_LETTERS.findall(text))
+    return (len(text) - wide - middle) // 3 + middle // 2 + wide
+
+
+def shorten(text: str, tokens: int, keep_end: bool = False) -> str:
+    """text, if it takes more than about tokens tokens, cut to fit, with
+    CUT_NOTE where it was cut: its start kept, or its start and its end (a
+    long message often asks its question at the end)."""
+    have = tokens_in(text)
+    if have <= tokens:
+        return text
+    keep = max(0, int(len(text) * max(tokens, 0) / have * 0.9))  # a little less: the guess is rough
+    if keep_end:
+        head = keep * 2 // 3
+        tail = text[len(text) - (keep - head):] if keep > head else ""
+        return f"{text[:head].rstrip()}\n{CUT_NOTE}\n{tail.lstrip()}".strip()
+    return f"{text[:keep].rstrip()}\n{CUT_NOTE}".strip()
+
+
+def with_files(text: str, files: list[tuple[str, str]], unread: list[str]) -> str:
+    """A message as the model reads it: its text, then the text of each
+    text file attached (name, text), then the names of the files it can't
+    read."""
+    content = text
+    for name, body in files:
+        content += f"\n\n--- {name} ---\n{body}\n--- end of {name} ---"
+    if unread:
+        content = (content + "\n\n" if content else "") + "(Attached: " + ", ".join(unread) + ")"
+    return content
+
+
+class OllamaError(Exception):
+    """Ollama couldn't answer: what it said, and its HTTP status (0 if it
+    said so part way through an answer)."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(f"Ollama answered HTTP {status}: {message}" if status else f"Ollama: {message}")
+        self.status = status
+        self.message = message
+
+
+def ollama_message(detail: str) -> str:
+    """What Ollama said in an answer that isn't one: its error, if it gave
+    one as JSON, else the start of what it sent."""
+    try:
+        said = json.loads(detail)
+        if isinstance(said, dict) and said.get("error"):
+            return str(said["error"])
+    except ValueError:
+        pass
+    return detail.strip()[:300]
+
+
+def problem_of(error: BaseException) -> str:
+    """Why a reply failed, for the message the chat shows:
+    "engine": LEVAx's Ollama didn't start, or stopped;
+    "timeout": the model said nothing for REPLY_PATIENCE seconds;
+    "missing": the model isn't on this Mac any more;
+    "tooLong": the chat is more than the model reads at once;
+    "memory": the model didn't fit in the memory free, or was stopped;
+    "failed": anything else."""
+    if isinstance(error, ModelError):
+        return "engine"
+    if isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError, httpx.ReadError,
+                          httpx.WriteError)):
+        return "engine"
+    if isinstance(error, httpx.TimeoutException):
+        return "timeout"
+    if isinstance(error, OllamaError):
+        if error.status == 404 or MISSING.search(error.message):
+            return "missing"
+        if TOO_LONG.search(error.message):
+            return "tooLong"
+        if NO_MEMORY.search(error.message):
+            return "memory"
+    return "failed"
+
+
+class Thoughts:
+    """Leaves out what a model thinks before it answers, when it writes that
+    into its answer between <think> and </think> (as some do that Ollama
+    doesn't know to take apart): it is held back until the answer starts."""
+
+    OPEN, CLOSE = "<think>", "</think>"
+    MOST = 40_000  # characters held at most; past that, it shows
+
+    def __init__(self):
+        self._held = ""
+        # "start": it may yet begin with thinking; "inside" it; "after" it,
+        # before the answer's first words; "done"
+        self._state = "start"
+
+    def feed(self, text: str) -> str:
+        """The next piece of the answer: what of it to show."""
+        if self._state == "done":
+            return text
+        if self._state == "after":  # the blank lines between thinking and answer go
+            text = text.lstrip()
+            if text:
+                self._state = "done"
+            return text
+        self._held += text
+        if self._state == "start":
+            begun = self._held.lstrip()
+            if len(begun) < len(self.OPEN) and self.OPEN.startswith(begun):
+                return ""  # it may still become <think>
+            if not begun.startswith(self.OPEN):
+                self._state = "done"
+                text, self._held = self._held, ""
+                return text
+            self._state = "inside"
+        end = self._held.find(self.CLOSE)
+        if end >= 0:
+            text = self._held[end + len(self.CLOSE):].lstrip()
+        elif len(self._held) > self.MOST:
+            text = self._held  # thinking that goes on and on: the loop guard sees it
+        else:
+            return ""
+        self._held = ""
+        self._state = "done" if text else "after"
+        return text
+
+    def flush(self) -> str:
+        """At the end of the answer: what is still held. Thinking that never
+        came to an end is all the answer there is."""
+        held, self._held = self._held, ""
+        if self._state == "inside":
+            held = held.lstrip()[len(self.OPEN):].lstrip()
+        self._state = "done"
+        return held
 
 
 def picture_for_model(path: Path, side: int = PICTURE_SIDE) -> str:
@@ -164,6 +321,15 @@ class Assistant(QObject):
         self._started_at = 0.0  # when the reply began (time.time())
         self._thought = 0.0  # seconds until its first words
         self._pictures: dict[tuple[str, float, int], str] = {}  # made for the model already
+        # Chats waiting for a reply while LEVAx writes one in another: the
+        # engine writes one at a time. Each: (spoken, when it was asked).
+        self._waiting: dict[str, tuple[bool, float]] = {}
+        # Why the latest reply in each chat didn't come, until that chat is
+        # replied to again: {chat: {kind, model, seconds}}. Each chat shows
+        # its own, with Try Again, whichever chat is open meanwhile.
+        self._errors: dict[str, dict] = {}
+        self._failed: dict[str, float] = {}  # chat: the time of what its failed reply had written
+        self._closing = False  # LEVAx is quitting
         QSettings().remove(OLD_PERSONALITY_KEY)
 
     @Property(list, notify=actionsChanged)
@@ -208,23 +374,69 @@ class Assistant(QObject):
 
     @Property(str, notify=changed)
     def error(self):
-        """Why the last reply didn't come: "noModel" (none downloaded) or
-        "failed"; "" if it came."""
+        """Why the last reply didn't come: "noModel" (none downloaded),
+        "empty" (the model said nothing), or one of problem_of()'s; "" if
+        it came."""
         return self._error
+
+    @Property("QVariantMap", notify=changed)
+    def errors(self):
+        """Why the latest reply in each chat didn't come, if it didn't:
+        chat id: {kind (as error), model, seconds it took to fail}."""
+        return self._errors
+
+    @Property("QVariantMap", notify=changed)
+    def waiting(self):
+        """The chats waiting for a reply while LEVAx writes one in another,
+        each with when it was asked (milliseconds since 1970)."""
+        return {chat_id: asked * 1000 for chat_id, (_, asked) in self._waiting.items()}
 
     @Slot(bool)
     def reply(self, spoken: bool = False) -> None:
-        """Replies to the open chat's last message. spoken: for voice mode,
-        short and without Markdown."""
-        if self._task is not None:
-            return
+        """Replies to the open chat's last message: now, or, while LEVAx
+        writes a reply in another chat, once that is done. spoken: for
+        voice mode, short and without Markdown."""
         chat_id = self._chats.currentChatId
         if not chat_id:
             return
+        if self._task is not None:
+            if chat_id != self._chat_id and chat_id not in self._waiting:
+                self._waiting[chat_id] = (spoken, time.time())
+                self.changed.emit()
+            return
+        self._start(chat_id, spoken)
+
+    @Slot()
+    def retry(self) -> None:
+        """Try Again, after a reply failed: replies to the open chat once
+        more, in place of what the failed reply had written."""
+        chat_id = self._chats.currentChatId
+        when = self._failed.pop(chat_id, None)
+        if when is not None:
+            self._chats.removeReply(chat_id, when)
+        self.reply(False)
+
+    def save_unfinished(self) -> None:
+        """When LEVAx quits: keeps what the reply being written has so far,
+        and lets it go."""
+        if self._task is None:
+            return
+        self._closing = True
+        text = (self._text + self._unshown).strip()
+        if text or self._actions:
+            self._chats.addReply(self._chat_id, text, self._model, self._actions, self._thought)
+        self._task.cancel()
+
+    def _start(self, chat_id: str, spoken: bool, asked: float = 0.0) -> None:
+        """Starts replying to the chat; asked: when the user asked, if it
+        waited for its turn."""
         code = self._chats.chatMode(chat_id) == "code"
         model = self._models.codeModel if code else self._models.currentModel
+        self._errors.pop(chat_id, None)
+        self._failed.pop(chat_id, None)
         if not model:
             self._error = "noModel"
+            self._errors[chat_id] = {"kind": "noModel", "model": "", "seconds": 0.0}
             self._chat_id = chat_id
             self.changed.emit()
             self.finished.emit(False)
@@ -238,25 +450,46 @@ class Assistant(QObject):
         self._thinking = True
         self._error = ""
         self._model = model
-        self._started_at = time.time()
+        self._started_at = asked or time.time()  # the wait counts as thinking
         self._thought = 0.0
         self._task = asyncio.ensure_future(self._reply(chat_id, model, spoken, code))
         self.changed.emit()
         self.textChanged.emit()
 
-    @Slot()
-    def stop(self) -> None:
-        if self._task is not None:
-            self._task.cancel()
+    def _next(self) -> None:
+        """Replies to the chat that has waited longest, if one waits."""
+        while self._waiting and self._task is None and not self._closing:
+            chat_id = next(iter(self._waiting))
+            spoken, asked = self._waiting.pop(chat_id)
+            self.changed.emit()
+            history = self._chats.history(chat_id)
+            if history and history[-1]["role"] == "user":  # still there, and not answered meanwhile
+                self._start(chat_id, spoken, asked)
 
     @Slot()
-    def clearError(self) -> None:
-        if self._error:
-            self._error = ""
+    def stop(self) -> None:
+        """Stops the reply to the open chat, if it waits its turn; else the
+        reply being written."""
+        chat_id = self._chats.currentChatId
+        if chat_id in self._waiting:
+            del self._waiting[chat_id]
             self.changed.emit()
+        elif self._task is not None:
+            self._task.cancel()
+
+    @Slot(str)
+    def stopChat(self, chat_id: str) -> None:
+        """Stops the reply to that chat, whether being written or waiting
+        its turn, and no other."""
+        if chat_id in self._waiting:
+            del self._waiting[chat_id]
+            self.changed.emit()
+        elif self._task is not None and chat_id and chat_id == self._chat_id:
+            self._task.cancel()
 
     async def _reply(self, chat_id: str, model: str, spoken: bool, code: bool = False) -> None:
         complete = False
+        history: list[dict] = []
         try:
             address = await self._models.engine_address()
             capabilities = await self._models.capabilities(model)
@@ -279,48 +512,34 @@ class Assistant(QObject):
             exchange = prompt_only(self._models.template(model)) if not tools else ""
             short = SHORT_SYSTEM + (SHORT_SEES_IMAGES if sees else "")
             # The chat that fits in what the model reads, beside the instructions
-            budget = int(self._models.context_for(model) * REPLY_SHARE) - len(short if exchange else system) // 3
-            history = await self._messages(chat_id, sees, budget, self._models.picture_side(model) or PICTURE_SIDE)
-            messages = [{"role": "system", "content": system}] + history
-            body = {"model": model, "messages": messages, "stream": True,
-                    "keep_alive": self._models.keep_alive,
-                    "options": {"num_ctx": self._models.context}}
-            if exchange:
-                body = written_body(body, exchange, short, history)
-            elif tools:
-                body["tools"] = tools
-                body["options"]["temperature"] = TOOL_TEMPERATURE
-            if (not capabilities or "thinking" in capabilities) and not exchange:
-                body["think"] = thinking_option(model)
-            done: dict[str, str] = {}  # tool calls made, and their results
-            for round_ in range(MAX_TOOL_ROUNDS + 1):
+            context = self._models.context_for(model)
+            budget = int(context * REPLY_SHARE) - tokens_in(short if exchange else system)
+            side = self._models.picture_side(model) or PICTURE_SIDE
+            for attempt in range(3):
+                history = await self._messages(chat_id, sees, budget, side)
+                messages = [{"role": "system", "content": system}] + history
+                # A model made for less than the engine gives (Moondream)
+                # reads only what it was made for, and takes less memory
+                body = {"model": model, "messages": messages, "stream": True,
+                        "keep_alive": self._models.keep_alive,
+                        "options": {"num_ctx": context}}
+                if exchange:
+                    body = written_body(body, exchange, short, history)
+                elif tools:
+                    body["tools"] = tools
+                    body["options"]["temperature"] = TOOL_TEMPERATURE
+                if (not capabilities or "thinking" in capabilities) and not exchange:
+                    body["think"] = thinking_option(model)
                 try:
-                    written, calls = await self._stream(address, body)
-                except _NoThinking:
-                    body.pop("think")
-                    written, calls = await self._stream(address, body)
-                if not calls or round_ == MAX_TOOL_ROUNDS:
+                    await self._answer(address, body, messages, chat_id, model)
                     break
-                # Do what it asked, tell it how that went, and let it go on
-                messages.append({"role": "assistant", "content": written, "tool_calls": calls})
-                for call in calls:
-                    function = call.get("function") or {}
-                    name = str(function.get("name", ""))
-                    arguments = function.get("arguments") or {}
-                    key = json.dumps([name, arguments], sort_keys=True, default=str)
-                    if key in done:
-                        # Small models sometimes ask again for what is done
-                        messages.append({"role": "tool", "tool_name": name,
-                                         "content": f"Already done: {done[key]} Now answer the user."})
-                        continue
-                    result, action = await self._computer.run(name, arguments, chat_id)
-                    done[key] = result
-                    log(f"{model} used {name}: {result[:200]!r}")
-                    if action is not None:
-                        self._actions = self._actions + [action]
-                        self.actionsChanged.emit()
-                    messages.append({"role": "tool", "tool_name": name, "content": result})
-                self._new_round = True
+                except OllamaError as error:
+                    # The chat was more than the model reads at once (its
+                    # length was guessed low): again, with less of it
+                    if problem_of(error) != "tooLong" or self._answered() or attempt == 2:
+                        raise
+                    budget //= 2
+                    log(f"{model} can't read that much at once; trying with less of the chat ({budget} tokens)")
             latest = latest_only(history)
             if not self._answered() and latest is not None:
                 # Some small models (Moondream) answer nothing at all, such as
@@ -340,22 +559,74 @@ class Assistant(QObject):
             pass  # stopped: keep what was written
         except Exception as error:  # whatever it was, no reply
             log(f"{model} couldn't reply: {error!r}")
-            self._error = "failed"
+            self._error = problem_of(error)
+            if self._error == "missing":
+                # Deleted some other way: the model menu offers what there is
+                self._models.rescan()
+                if not (self._models.codeModel if code else self._models.currentModel):
+                    self._error = "noModel"
         finally:
-            self._show()
-            if self._thinking:  # no words: it thought all along
-                self._thought = time.time() - self._started_at
-            text = self._text.strip()
-            if text or self._actions:
-                self._chats.addReply(chat_id, text, model, self._actions, self._thought)
-            self._actions = []
-            self.actionsChanged.emit()
-            self._task = None
-            self._thinking = False
-            self._text = ""
-            self.changed.emit()
-            self.textChanged.emit()
-            self.finished.emit(complete and bool(text))
+            if not self._closing:  # quitting: save_unfinished() kept the reply
+                self._finish(chat_id, model, complete)
+
+    def _finish(self, chat_id: str, model: str, complete: bool) -> None:
+        """The reply is done, stopped or failed: keeps what it has, says
+        so, and replies to the next chat waiting, if one is."""
+        self._show()
+        if self._thinking:  # no words: it thought all along
+            self._thought = time.time() - self._started_at
+        text = self._text.strip()
+        saved = 0.0
+        if text or self._actions:
+            saved = self._chats.addReply(chat_id, text, model, self._actions, self._thought)
+        if self._error:
+            self._errors[chat_id] = {"kind": self._error, "model": model,
+                                     "seconds": max(0.0, time.time() - self._started_at)}
+            if saved and not self._actions:
+                self._failed[chat_id] = saved  # Try Again writes it afresh
+        self._actions = []
+        self.actionsChanged.emit()
+        self._task = None
+        self._thinking = False
+        self._text = ""
+        self.changed.emit()
+        self.textChanged.emit()
+        self.finished.emit(complete and bool(text))
+        self._next()
+
+    async def _answer(self, address: str, body: dict, messages: list[dict], chat_id: str, model: str) -> None:
+        """Streams the model's answer into the reply. Where it asks to use
+        tools (Mac control), does what it asks, tells it how that went and
+        lets it go on, up to MAX_TOOL_ROUNDS times."""
+        done: dict[str, str] = {}  # tool calls made, and their results
+        for round_ in range(MAX_TOOL_ROUNDS + 1):
+            try:
+                written, calls = await self._stream(address, body)
+            except _NoThinking:
+                body.pop("think")
+                written, calls = await self._stream(address, body)
+            if not calls or round_ == MAX_TOOL_ROUNDS:
+                break
+            # Do what it asked, tell it how that went, and let it go on
+            messages.append({"role": "assistant", "content": written, "tool_calls": calls})
+            for call in calls:
+                function = call.get("function") or {}
+                name = str(function.get("name", ""))
+                arguments = function.get("arguments") or {}
+                key = json.dumps([name, arguments], sort_keys=True, default=str)
+                if key in done:
+                    # Small models sometimes ask again for what is done
+                    messages.append({"role": "tool", "tool_name": name,
+                                     "content": f"Already done: {done[key]} Now answer the user."})
+                    continue
+                result, action = await self._computer.run(name, arguments, chat_id)
+                done[key] = result
+                log(f"{model} used {name}: {result[:200]!r}")
+                if action is not None:
+                    self._actions = self._actions + [action]
+                    self.actionsChanged.emit()
+                messages.append({"role": "tool", "tool_name": name, "content": result})
+            self._new_round = True
 
     async def _messages(self, chat_id: str, sees_images: bool, budget: int,
                         side: int = PICTURE_SIDE) -> list[dict]:
@@ -363,14 +634,15 @@ class Assistant(QObject):
         budget tokens: text, the text of text files attached, and, for a
         model that sees images, the pictures of the latest few messages, at
         most side pixels across. The chat's latest picture stays, even when
-        its message doesn't fit, so that "it" still means the picture."""
+        its message doesn't fit, so that "it" still means the picture. The
+        latest message, if it is too long by itself, is shortened."""
         history = self._chats.history(chat_id)
         picture_messages = 0
         messages = []
         for index in range(len(history) - 1, -1, -1):
             message = history[index]
-            content = message["text"]
             images = []
+            files = []  # (name, text) of the text files attached
             unread = []
             for file in message["files"]:
                 path = Path(file["path"])
@@ -381,14 +653,26 @@ class Assistant(QObject):
                         continue
                 text = await asyncio.to_thread(text_of_file, path) if not file["image"] else ""
                 if text:
-                    content += f"\n\n--- {file['name']} ---\n{text}\n--- end of {file['name']} ---"
+                    files.append((file["name"], text))
                 else:
                     unread.append(file["name"])
             if images:
                 picture_messages += 1
-            if unread:
-                content = (content + "\n\n" if content else "") + "(Attached: " + ", ".join(unread) + ")"
-            cost = len(content) // 3 + 8 + PICTURE_TOKENS * len(images)
+            content = with_files(message["text"], files, unread)
+            cost = tokens_in(content) + 8 + PICTURE_TOKENS * len(images)
+            if not messages and cost > budget:
+                # The latest message alone is more than the model reads at
+                # once (a long file, or a long text pasted in): its files
+                # are shortened, then, if need be, the message itself
+                room = max(300, budget - 8 - PICTURE_TOKENS * len(images))
+                if files:
+                    rest = tokens_in(with_files(message["text"], [], unread)) + 30 * len(files)
+                    share = max(100, (room - rest) // len(files))
+                    files = [(name, shorten(text, share)) for name, text in files]
+                content = shorten(with_files(message["text"], files, unread), room, keep_end=True)
+                log(f"the latest message is more than the model reads at once ({cost} tokens or so): "
+                    f"shortened to {tokens_in(content)}")
+                cost = tokens_in(content) + 8 + PICTURE_TOKENS * len(images)
             if messages and cost > budget:
                 # Older messages don't fit; but bring the latest picture along
                 if sees_images and picture_messages == 0:
@@ -421,7 +705,9 @@ class Assistant(QObject):
             return ""
         if key not in self._pictures:
             self._pictures[key] = await asyncio.to_thread(picture_for_model, path, side)
-        return self._pictures[key]
+            while len(self._pictures) > PICTURES_KEPT:  # the oldest go: each is ~100 kB of memory
+                self._pictures.pop(next(iter(self._pictures)))
+        return self._pictures.get(key, "")
 
     def _for_pictures(self, model: str) -> bool:
         """Whether the model is made only to read pictures: Moondream,
@@ -467,45 +753,63 @@ class Assistant(QObject):
         tools = {tool["function"]["name"] for tool in body.get("tools", [])}
         shown = 0  # of written; what may be a tool call written out isn't shown yet
         looped = False  # it went round in circles, and was stopped
-        timeout = httpx.Timeout(None, connect=10)  # loading a big model takes a while
+        thoughts = Thoughts()  # thinking written into the answer isn't shown
+        # Loading a big model and reading a long chat take a while; but if
+        # nothing comes for REPLY_PATIENCE seconds, something is wrong
+        timeout = httpx.Timeout(REPLY_PATIENCE, connect=10)
         async with httpx.AsyncClient(timeout=timeout) as http:
             path = "/api/generate" if "prompt" in body else "/api/chat"  # a prompt written here, or a chat
             async with http.stream("POST", f"{address}{path}", json=body) as response:
                 if response.status_code != 200:
-                    detail = (await response.aread()).decode("utf-8", "replace")[:300]
-                    if "think" in detail.lower() and "think" in body:
+                    said = ollama_message((await response.aread()).decode("utf-8", "replace"))
+                    if "think" in said.lower() and "think" in body:
                         raise _NoThinking()
-                    raise RuntimeError(f"Ollama answered HTTP {response.status_code}: {detail}")
-                async for line in response.aiter_lines():
-                    if not line.strip():
-                        continue
-                    news = json.loads(line)
-                    if news.get("error"):
-                        if ("think" in str(news["error"]).lower() and "think" in body
-                                and not self._text and not self._unshown):
-                            raise _NoThinking()
-                        raise RuntimeError(news["error"])
-                    message = news.get("message") or {}
-                    calls += message.get("tool_calls") or []
-                    content = message.get("content") or news.get("response") or ""
-                    if not content:
-                        continue
-                    written += content
-                    upto = held_from(written, shown) if tools else len(written)
-                    if upto > shown:
-                        self._show_written(written[shown:upto])
-                        shown = upto
-                        reply = self._text + self._unshown
-                        cut = loop_cut(reply)
-                        if cut >= 0:
-                            # Leaving stops the model writing
-                            log(f"{body.get('model')} went round in circles; stopped after "
-                                f"{len(reply)} characters and kept {cut}")
-                            self._cut(cut)
-                            looped = True
-                            break
+                    raise OllamaError(response.status_code, said)
+                lines = response.aiter_lines()
+                try:
+                    async for line in lines:
+                        if not line.strip():
+                            continue
+                        try:
+                            news = json.loads(line)
+                        except ValueError:
+                            continue  # not part of the answer
+                        if not isinstance(news, dict):
+                            continue
+                        if news.get("error"):
+                            if ("think" in str(news["error"]).lower() and "think" in body
+                                    and not self._text and not self._unshown):
+                                raise _NoThinking()
+                            raise OllamaError(0, str(news["error"]))
+                        message = news.get("message") or {}
+                        calls += message.get("tool_calls") or []
+                        content = thoughts.feed(message.get("content") or news.get("response") or "")
+                        if not content:
+                            continue
+                        written += content
+                        upto = held_from(written, shown) if tools else len(written)
+                        if upto > shown:
+                            self._show_written(written[shown:upto])
+                            shown = upto
+                            reply = self._text + self._unshown
+                            cut = loop_cut(reply)
+                            if cut >= 0:
+                                # Leaving stops the model writing
+                                log(f"{body.get('model')} went round in circles; stopped after "
+                                    f"{len(reply)} characters and kept {cut}")
+                                self._cut(cut)
+                                looped = True
+                                break
+                finally:
+                    # Left early (an error, or a reply going round in
+                    # circles): the answer is closed here, then what read
+                    # it, so nothing is left for Python to close later,
+                    # outside this task, which makes httpx print errors
+                    await response.aclose()
+                    await lines.aclose()
         if looped:
             return written[:shown], calls
+        written += thoughts.flush()
         if shown < len(written):
             found = written_tool_calls(written[shown:], tools) if written[shown:].strip() else []
             if found:

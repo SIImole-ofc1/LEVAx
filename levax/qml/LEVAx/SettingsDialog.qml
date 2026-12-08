@@ -5,8 +5,8 @@ import QtQuick.Templates as T
 import LEVAx
 
 // Settings, in a dialog with five tabs: My LEVAx (the voice LEVAx speaks
-// with), General (the language), Appearance (theme, font and interface
-// size), Models (the AI models to download) and About (the version, Check
+// with), General (the language), Appearance (theme, accent colour, font
+// and interface size), Models (the AI models to download) and About (the version, Check
 // for Updates and Delete LEVAx).
 UiDialog {
     id: dialog
@@ -28,7 +28,6 @@ UiDialog {
 
     property string tab: "general"
     readonly property list<string> tabs: ["me", "general", "appearance", "models", "about"]
-    readonly property list<string> themeModes: ["system", "light", "dark", "contrast"]
     readonly property list<string> fontChoices: ["custom", "system"]
     readonly property var shownLanguages: language.languages.filter(entry => matches(entry, languageFilter.text))
 
@@ -75,14 +74,16 @@ UiDialog {
     }
 
     // A setting: title and description, with its control on the right, or
-    // below them when there isn't room
+    // below them when there isn't room. A wide control is always below, as
+    // wide as the card.
     component SettingsCard: Rectangle {
         id: card
 
         property string title
         property string description
+        property bool wide: false
         default property alias control: controlArea.data
-        readonly property bool stacked: width < controlArea.implicitWidth + 300
+        readonly property bool stacked: wide || width < controlArea.implicitWidth + 300
 
         Layout.fillWidth: true
         implicitHeight: Math.max(68, grid.implicitHeight + 28)
@@ -123,7 +124,9 @@ UiDialog {
 
             Item {
                 id: controlArea
-                implicitWidth: childrenRect.width
+                Layout.fillWidth: card.wide
+                Layout.bottomMargin: card.wide ? 4 : 0
+                implicitWidth: card.wide ? 0 : childrenRect.width
                 implicitHeight: childrenRect.height
             }
         }
@@ -189,7 +192,7 @@ UiDialog {
         required property real size
         required property string fit
         required property bool recommended
-        required property string status  // absent, downloading, installed or failed
+        required property string status  // absent, downloading, installed, failed or noSpace
         required property real progress
         required property bool vision
         property string localeName: "en"
@@ -206,6 +209,8 @@ UiDialog {
                 parts.push(qsTrId("downloading-percent").arg(Math.floor(progress * 100)))
             else if (status === "failed")
                 parts.push(qsTrId("model-download-failed"))
+            else if (status === "noSpace")
+                parts.push(qsTrId("model-no-space"))
             else if (status !== "installed" && fit === "tight")
                 parts.push(qsTrId("model-tight"))
             else if (status !== "installed" && fit === "tooBig")
@@ -273,7 +278,8 @@ UiDialog {
                     objectName: "modelDetails"
                     Layout.fillWidth: true
                     text: modelCard.details
-                    color: modelCard.status === "failed" ? Theme.danger : Theme.textSecondary
+                    color: modelCard.status === "failed" || modelCard.status === "noSpace" ? Theme.danger
+                                                                                           : Theme.textSecondary
                     font.pixelSize: 12
                     wrapMode: Text.Wrap
                 }
@@ -309,7 +315,7 @@ UiDialog {
                 Layout.alignment: Qt.AlignVCenter
                 text: modelCard.status === "installed" ? qsTrId("delete")
                     : modelCard.status === "downloading" ? qsTrId("cancel")
-                    : modelCard.status === "failed" ? qsTrId("try-again")
+                    : modelCard.status === "failed" || modelCard.status === "noSpace" ? qsTrId("try-again")
                     : qsTrId("download")
                 accent: modelCard.status === "absent" && modelCard.recommended
                 enabled: ["installed", "downloading"].includes(modelCard.status) || modelCard.fit !== "tooBig"
@@ -369,7 +375,7 @@ UiDialog {
 
             anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
             width: 210
-            color: Theme.windowBackground
+            color: Theme.windowFill  // the dialog's glass shows through in the see-through themes
             topLeftRadius: mirrored ? 0 : 10
             bottomLeftRadius: mirrored ? 0 : 10
             topRightRadius: mirrored ? 10 : 0
@@ -849,7 +855,8 @@ UiDialog {
                     }
                 }
 
-                // Appearance: the theme and the font
+                // Appearance: the theme, the accent colour, the font and the
+                // interface size
                 Flickable {
                     id: appearancePage
                     contentHeight: appearanceColumn.implicitHeight + 48
@@ -870,14 +877,24 @@ UiDialog {
                         SettingsCard {
                             title: qsTrId("app-theme")
                             description: qsTrId("app-theme-description")
+                            wide: true
 
-                            ChoiceButtons {
+                            ThemeChoice {
                                 objectName: "themeChoice"
+                                width: parent.width
                                 Accessible.name: qsTrId("app-theme")
-                                options: [qsTrId("theme-system"), qsTrId("theme-light"),
-                                          qsTrId("theme-dark"), qsTrId("theme-high-contrast")]
-                                currentIndex: dialog.themeModes.indexOf(Theme.mode)
-                                onActivated: index => Theme.setMode(dialog.themeModes[index])
+                            }
+                        }
+                        SettingsCard {
+                            title: qsTrId("accent-color")
+                            // High contrast keeps its cyan
+                            description: Theme.highContrast ? qsTrId("accent-color-contrast")
+                                                            : qsTrId("accent-color-description")
+
+                            AccentChoice {
+                                objectName: "accentChoice"
+                                enabled: !Theme.highContrast
+                                Accessible.name: qsTrId("accent-color")
                             }
                         }
                         SettingsCard {

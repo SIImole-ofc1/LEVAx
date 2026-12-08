@@ -40,6 +40,10 @@ Rectangle {
     readonly property bool showSend: hasContent
     readonly property bool dictating: speech.listenMode === "dictation"
     property bool awaitingDictation: false
+    // Why dictation hears nothing, if it doesn't
+    readonly property string microphoneProblem: !dictating ? ""
+        : speech.problem === "noMicrophone" ? qsTrId("voice-no-microphone")
+        : speech.problem === "microphone" ? qsTrId("voice-microphone-problem") : ""
     readonly property real maxTextHeight: 200
 
     function focusInput() {
@@ -109,6 +113,12 @@ Rectangle {
     border.width: input.activeFocus && Theme.highContrast ? 2 : 1
     border.color: input.activeFocus ? Theme.accent : Theme.controlBorder
 
+    // Lit edges in Liquid glass, under the box's contents
+    GlassRim {
+        anchors.fill: parent
+        radius: parent.radius
+    }
+
     ColumnLayout {
         id: column
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10 }
@@ -119,8 +129,8 @@ Rectangle {
             Layout.fillWidth: true
             Layout.leftMargin: 6
             Layout.rightMargin: 6
-            visible: composer.problem !== ""
-            text: composer.problem
+            visible: text !== ""
+            text: composer.problem !== "" ? composer.problem : composer.microphoneProblem
             color: Theme.danger
             font.pixelSize: 12
             wrapMode: Text.Wrap

@@ -26,7 +26,7 @@ Item {
         property bool expanded: false   // showing its description
         required property string name
         required property real size
-        required property string status  // absent, downloading, installed or failed
+        required property string status  // absent, downloading, installed, failed or noSpace
         required property real progress
         required property bool recommended
 
@@ -37,6 +37,8 @@ Item {
                 parts.push(qsTrId("downloading-percent").arg(Math.floor(progress * 100)))
             else if (status === "failed")
                 parts.push(qsTrId("model-download-failed"))
+            else if (status === "noSpace")
+                parts.push(qsTrId("model-no-space"))
             return parts.join(" · ")
         }
 
@@ -78,7 +80,7 @@ Item {
             UiText {
                 Layout.fillWidth: true
                 text: row.details
-                color: row.status === "failed" ? Theme.danger : Theme.textSecondary
+                color: row.status === "failed" || row.status === "noSpace" ? Theme.danger : Theme.textSecondary
                 font.pixelSize: 12
                 wrapMode: Text.Wrap
             }
@@ -112,7 +114,7 @@ Item {
             objectName: "pluginModelButton-" + row.modelId
             text: row.status === "installed" ? qsTrId("delete")
                 : row.status === "downloading" ? qsTrId("cancel")
-                : row.status === "failed" ? qsTrId("try-again")
+                : row.status === "failed" || row.status === "noSpace" ? qsTrId("try-again")
                 : qsTrId("download")
             accent: row.status === "absent" && row.recommended
             onClicked: {

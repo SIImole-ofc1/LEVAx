@@ -199,7 +199,7 @@ Window {
     minimumWidth: Math.round(800 * zoom)
     minimumHeight: Math.round(520 * zoom)
     title: "LEVAx"
-    color: Theme.windowBackground
+    color: Theme.windowFill  // transparent in the see-through themes: the desktop shows
     flags: macOS ? Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint : Qt.Window
 
     // Right-to-left languages mirror the whole layout
@@ -259,6 +259,9 @@ Window {
         scale: window.zoom
         transformOrigin: Item.TopLeft
 
+        // Frosted menus and dialogs blur what is under them in here
+        Component.onCompleted: Theme.backdrop = root
+
         // Height of the strip along the top: the macOS title bar, none in
         // full screen or on other systems. The traffic lights keep their
         // size at every interface size, so their strip does too (SafeArea
@@ -298,26 +301,37 @@ Window {
 
         // Page area: a lighter layer with a rounded corner by the sidebar
         // (Fluent style). It runs 1 px past the window edges, so only the
-        // borders facing the sidebar and the title bar show.
+        // borders facing the sidebar and the title bar show. In Liquid
+        // glass it floats instead: a pane of glass, rounded all round, with
+        // lit edges.
         Rectangle {
             id: content
             readonly property bool mirrored: LayoutMirroring.enabled
             readonly property real corner: sidebar.visible ? 8 : 0
+            readonly property real gap: Theme.glass ? 8 : -1  // from the window's edges
 
             anchors {
                 left: sidebar.right
                 right: parent.right
                 top: parent.top
                 bottom: parent.bottom
-                leftMargin: sidebar.visible ? 0 : -1
+                leftMargin: sidebar.visible ? 0 : content.gap
                 topMargin: root.titleBarHeight
-                rightMargin: -1
-                bottomMargin: -1
+                rightMargin: content.gap
+                bottomMargin: content.gap
             }
             color: Theme.layerBackground
             border.color: Theme.layerBorder
-            topLeftRadius: mirrored ? 0 : corner
-            topRightRadius: mirrored ? corner : 0
+            topLeftRadius: Theme.glass ? 14 : mirrored ? 0 : corner
+            topRightRadius: Theme.glass ? 14 : mirrored ? corner : 0
+            bottomLeftRadius: Theme.glass ? 14 : 0
+            bottomRightRadius: Theme.glass ? 14 : 0
+
+            GlassRim {
+                anchors.fill: parent
+                radius: 14
+                z: 1  // over the page
+            }
 
             StackLayout {
                 id: stack

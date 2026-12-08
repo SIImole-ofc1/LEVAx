@@ -29,21 +29,33 @@ Item {
     readonly property string chosenModel: codeMode ? models.codeModel : models.currentModel
     // The time now, while LEVAx thinks, to count how long it does
     property real now: 0
-    // When the latest reply ended, to say how long it took to fail
-    property real endedAt: 0
 
     Timer {
         interval: 100  // the stopwatch shows tenths of a second
         repeat: true
         triggeredOnStart: true
-        running: page.replying && page.assistant.thinking
+        running: page.replying && page.assistant.thinking || page.waiting
         onTriggered: page.now = Date.now()
     }
     // LEVAx is replying in this chat
     readonly property bool replying: assistant.busy && assistant.chatId === chatId && chatId !== ""
-    Connections {
-        target: page.assistant
-        function onFinished() { page.endedAt = Date.now() }
+    // This chat waits for its reply while LEVAx writes one in another
+    readonly property bool waiting: chatId !== "" && assistant.waiting[chatId] !== undefined
+    // Why the latest reply in this chat didn't come, if it didn't: {kind, model, seconds}
+    readonly property var failure: replying || waiting ? undefined : assistant.errors[chatId]
+    readonly property string problem: failure ? failure.kind : ""
+    readonly property string problemText: {
+        switch (problem) {
+        case "": return ""
+        case "noModel": return qsTrId("reply-needs-model")
+        case "empty": return qsTrId("reply-empty")
+        case "memory": return qsTrId("reply-no-memory")
+        case "missing": return qsTrId("reply-model-missing").arg(models.nameOf(failure.model))
+        case "engine": return qsTrId("reply-engine-stopped")
+        case "timeout": return qsTrId("reply-timeout")
+        case "tooLong": return qsTrId("reply-too-long")
+        default: return qsTrId("reply-failed")
+        }
     }
     property bool voiceActive: false
     // How much of the chat's bottom voice mode covers: the messages run on
@@ -98,7 +110,6 @@ Item {
         chatIn.restart()
         messageList.following = true
         Qt.callLater(messageList.positionViewAtEnd)
-        assistant.clearError()
     }
 
     RowLayout {
@@ -251,7 +262,7 @@ Item {
             // bottomMargin).
             footer: Item {
                 width: messageList.width
-                height: (page.replying || page.assistant.error !== "" && page.assistant.chatId === page.chatId
+                height: (page.replying || page.waiting || page.problem !== ""
                          ? footerColumn.implicitHeight + 12 : 0) + Math.max(0, page.voiceRoom - 12)
 
                 Column {
@@ -261,17 +272,19 @@ Item {
                     spacing: 8
 
                     // Thinking: a wave round a lattice of dots and a stopwatch,
-                    // which turn into a check when the words come (or a cross)
+                    // which turn into a check when the words come (or a cross).
+                    // Waiting for its turn counts as thinking.
                     ThinkingLattice {
                         objectName: "thinkingLattice"
                         x: LayoutMirroring.enabled ? parent.width - width : 0  // where the reply starts
-                        visible: page.replying || page.assistant.chatId === page.chatId
-                                 && page.assistant.error !== "" && page.assistant.error !== "noModel"
-                        status: page.replying ? (page.assistant.thinking ? "working" : "done") : "error"
-                        seconds: page.replying && page.assistant.thinking
+                        visible: page.replying || page.waiting || page.problem !== "" && page.problem !== "noModel"
+                        status: page.replying ? (page.assistant.thinking ? "working" : "done")
+                                : page.waiting ? "working" : "error"
+                        seconds: page.waiting ? Math.max(0, (page.now - page.assistant.waiting[page.chatId]) / 1000)
+                                 : page.replying && page.assistant.thinking
                                  ? Math.max(0, (page.now - page.assistant.startedAt) / 1000)
                                  : page.replying ? page.assistant.thought
-                                 : Math.max(0, (page.endedAt - page.assistant.startedAt) / 1000)
+                                 : page.failure ? page.failure.seconds : 0
                     }
                     ActionChips {
                         width: parent.width
@@ -293,25 +306,24 @@ Item {
                     }
                     RowLayout {
                         width: parent.width
-                        visible: !page.replying && page.assistant.error !== "" && page.assistant.chatId === page.chatId
+                        visible: page.problem !== "" && !page.waiting
                         spacing: 12
 
                         UiText {
                             objectName: "replyProblem"
                             Layout.fillWidth: true
-                            text: page.assistant.error === "noModel" ? qsTrId("reply-needs-model")
-                                  : page.assistant.error === "empty" ? qsTrId("reply-empty")
-                                  : qsTrId("reply-failed")
+                            text: page.problemText
                             color: Theme.textSecondary
                             wrapMode: Text.Wrap
                         }
                         UiButton {
-                            text: page.assistant.error === "noModel" ? qsTrId("manage-models") : qsTrId("try-again")
+                            objectName: "replyProblemButton"
+                            text: page.problem === "noModel" ? qsTrId("manage-models") : qsTrId("try-again")
                             onClicked: {
-                                if (page.assistant.error === "noModel")
+                                if (page.problem === "noModel")
                                     page.main.openModels()
                                 else
-                                    page.assistant.reply(false)
+                                    page.assistant.retry()
                             }
                         }
                     }
@@ -579,7 +591,7 @@ Item {
         models: page.models
         speech: page.speech
         codeMode: page.codeMode
-        busy: page.replying
+        busy: page.replying || page.waiting  // Stop stops the reply, or its wait
         visible: !page.voiceActive
         onSend: (text, files) => page.send(text, files)
         onStopRequested: page.assistant.stop()
@@ -605,8 +617,8 @@ Item {
         Rectangle {
             anchors.fill: parent
             gradient: Gradient {
-                GradientStop { position: 0; color: Qt.alpha(Theme.layerBackground, 0) }
-                GradientStop { position: voiceBackdrop.fade / voiceBackdrop.height; color: Theme.layerBackground }
+                GradientStop { position: 0; color: Qt.alpha(Theme.layerSolid, 0) }
+                GradientStop { position: voiceBackdrop.fade / voiceBackdrop.height; color: Theme.layerSolid }
             }
         }
         // ...and shows it again, blurred

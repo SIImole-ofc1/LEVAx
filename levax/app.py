@@ -10,6 +10,7 @@ import qasync
 from PySide6.QtCore import QSettings, QStandardPaths, QUrl
 from PySide6.QtGui import QFontDatabase, QGuiApplication, QIcon
 from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterSingletonInstance
+from PySide6.QtQuick import QQuickWindow
 from PySide6.QtQuickControls2 import QQuickStyle
 
 from levax import __version__, uninstall
@@ -91,6 +92,10 @@ def start(app: QGuiApplication, models: ModelManager, speech: Speech,
         "speech": speech,
         "computer": computer,
     })
+    if sys.platform == "darwin":
+        # The see-through themes draw the window in transparent colours
+        # over the desktop; the others draw it opaque, as before
+        QQuickWindow.setDefaultAlphaBuffer(True)
     engine.loadFromModule("LEVAx", "Main")
     if not engine.rootObjects():
         return None
@@ -99,7 +104,21 @@ def start(app: QGuiApplication, models: ModelManager, speech: Speech,
     if sys.platform == "darwin":
         macos.hide_window_title(window)
     window.show()
+    if sys.platform == "darwin":
+        follow_window_material(engine, window)
     return engine
+
+
+def follow_window_material(engine: QQmlApplicationEngine, window) -> None:
+    """Give the window the native background Theme.material asks for, now
+    and whenever the theme changes."""
+    theme = engine.singletonInstance("LEVAx", "Theme")
+
+    def apply():
+        macos.set_window_material(window, theme.property("material"))
+
+    theme.materialChanged.connect(apply)
+    apply()
 
 
 def use_test_profile() -> None:
@@ -145,6 +164,9 @@ def main() -> int:
         if engine is None:
             return 1
         loop.run_forever()
+        assistant = app.findChild(Assistant)
+        if assistant is not None:
+            assistant.save_unfinished()  # a reply being written keeps what it has
         speech.stop()
         computer.stop()
         models.stop()  # stops LEVAx's Ollama, if it ran

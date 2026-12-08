@@ -17,6 +17,7 @@ import asyncio
 import math
 import re
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -47,6 +48,13 @@ LISTEN_RATE = 16_000  # what the listening models take
 LEVEL_STEP = 0.02     # seconds per level reading of the voice LEVAx speaks
 QUIET_DB, LOUD_DB = -48.0, -16.0  # level 0 (a quiet room) and level 1
 SILENT_SECONDS = 3.0  # nothing but zeros this long: the microphone isn't allowed
+# No sound at all from the microphone this long, not even silence: it was
+# unplugged or switched off (AirPods put away), so LEVAx listens through the
+# one the Mac uses now. Bluetooth microphones take a few seconds to start.
+NO_SOUND_SECONDS = 6.0
+# The speakers play none of what they were given this long: they were
+# unplugged, and the rest goes to the ones the Mac uses now
+STALLED_SECONDS = 3.0
 # Talking over LEVAx (voice mode) stops it. The microphone also hears LEVAx's
 # own voice from the speakers, so what it hears is written down and compared
 # with what LEVAx is saying: only other words count.
@@ -212,6 +220,9 @@ class Speech(QObject):
         self._ticker.setInterval(20)
         self._ticker.timeout.connect(self._tick)
         self._speaking = False
+        self._sink_id = None             # the speakers' id
+        self._played = -1                # how much the speakers had played at the last look (µs)
+        self._played_at = 0.0            # when that changed (time.monotonic())
 
         # Listening
         self._ear = ThreadPoolExecutor(1, thread_name_prefix="listen")
@@ -229,6 +240,17 @@ class Speech(QObject):
         self._transcribing = 0
         self._silent_for = 0.0
         self._heard_sound = False
+        self._source_id = None           # the microphone's id
+        self._heard_at = 0.0             # when sound last came from it (time.monotonic())
+        self._microphone_watch = QTimer(self)
+        self._microphone_watch.setInterval(1000)
+        self._microphone_watch.timeout.connect(self._watch_microphone)
+
+        # Microphones and speakers coming and going, or others chosen in
+        # System Settings > Sound: LEVAx follows the Mac's choice
+        self._devices = QMediaDevices(self)
+        self._devices.audioInputsChanged.connect(self._inputs_changed)
+        self._devices.audioOutputsChanged.connect(self._outputs_changed)
 
         # Hearing the user talk over LEVAx
         self._said: list[str] = []       # sentences LEVAx is saying, this round
@@ -291,7 +313,7 @@ class Speech(QObject):
     @Property(str, notify=changed)
     def problem(self):
         """"microphone" when LEVAx can't hear anything: macOS doesn't let it
-        use the microphone."""
+        use the microphone; "noMicrophone" when there is none."""
         return self._problem
 
     @Property(float, notify=levelChanged)
@@ -463,10 +485,20 @@ class Speech(QObject):
             return
         if self._sink is None:
             device = QMediaDevices.defaultAudioOutput()
+            if device.isNull():
+                log("there are no speakers to speak through")
+                return
             self._sink_format = device.preferredFormat()
             self._sink = QAudioSink(device, self._sink_format, self)
             self._sink.setBufferSize(int(self._sink_format.bytesForDuration(200_000)))
             self._sink_device = self._sink.start()
+            if self._sink_device is None:
+                log("couldn't open the speakers")
+                self._sink = None
+                return
+            self._sink_id = device.id()
+            self._played = -1
+            self._played_at = time.monotonic()
             self._levels.clear()
         out_rate = self._sink_format.sampleRate()
         samples = resample(samples, rate, out_rate)
@@ -489,10 +521,47 @@ class Speech(QObject):
                 written = self._sink_device.write(bytes(self._unplayed[:count]))
                 if written > 0:
                     del self._unplayed[:written]
-        played = self._sink.processedUSecs() / 1e6
-        index = int(played / LEVEL_STEP)
+        processed = self._sink.processedUSecs()
+        now = time.monotonic()
+        if processed != self._played:
+            self._played, self._played_at = processed, now
+        elif ((self._unplayed or self._sink.state() == QAudio.State.ActiveState)
+              and now - self._played_at > STALLED_SECONDS):
+            # Sound waits, but none of it is played: the speakers are gone
+            log("the speakers stopped playing; going on through the ones the Mac uses now")
+            self._move_sound()
+            return
+        index = int(processed / 1e6 / LEVEL_STEP)
         self._set_level(self._levels[index] if index < len(self._levels) else 0.0)
         self._check_done()
+
+    def _move_sound(self) -> None:
+        """Plays what the speakers didn't take yet through the ones the Mac
+        uses now: they were unplugged, or others were chosen. With none,
+        LEVAx is done speaking, rather than waiting for ever."""
+        rest = to_float(bytes(self._unplayed), self._sink_format) if self._unplayed else np.zeros(0, np.float32)
+        rate = self._sink_format.sampleRate()
+        self._ticker.stop()
+        self._sink.stop()
+        self._sink = None
+        self._sink_device = None
+        self._sink_id = None
+        self._unplayed.clear()
+        self._levels.clear()
+        self._play(rest, rate)
+        self._check_done()
+
+    def _outputs_changed(self) -> None:
+        """Speakers or headphones came or went, or others were chosen in
+        System Settings: what LEVAx is saying goes on through the Mac's
+        choice."""
+        if self._sink is None:
+            return
+        device = QMediaDevices.defaultAudioOutput()
+        if not device.isNull() and device.id() == self._sink_id:
+            return
+        log("the Mac's speakers changed")
+        self._move_sound()
 
     def _check_done(self) -> None:
         if not self._speaking or self._generating or self._sentences or self._partial or self._unplayed:
@@ -530,30 +599,84 @@ class Speech(QObject):
         self._paused = False
         self._recorded = []
         self._window = np.zeros(0, np.float32)
-        self._silent_for = 0.0
-        self._heard_sound = False
         self._problem = ""
         if mode == "conversation":
             self._vad = self._make_vad()
         self._ear.submit(self._load_recognizer, self._listen_model())
+        self._open_microphone()
+        self.changed.emit()
+
+    def _open_microphone(self) -> None:
+        """Starts hearing through the microphone the Mac uses. Without one,
+        or if it won't open, says so in problem; LEVAx keeps looking, and
+        listens once there is one (_watch_microphone)."""
+        self._close_microphone()
+        self._silent_for = 0.0
+        self._heard_sound = False
+        self._heard_at = time.monotonic()
+        self._microphone_watch.start()
         device = QMediaDevices.defaultAudioInput()
+        if device.isNull():
+            if self._problem != "noMicrophone":
+                log("there is no microphone")
+            self._problem = "noMicrophone"
+            return
         self._source_format = device.preferredFormat()
         self._source = QAudioSource(device, self._source_format, self)
         self._source_device = self._source.start()
         if self._source_device is None:
             log("couldn't open the microphone")
-            self._mode = ""
+            self._source = None
             self._problem = "microphone"
-        else:
-            self._source_device.readyRead.connect(self._hear)
-        self.changed.emit()
+            return
+        self._source_id = device.id()
+        if self._problem == "noMicrophone":
+            self._problem = ""
+        self._source_device.readyRead.connect(self._hear)
 
-    @Slot()
-    def stopListening(self, transcribe: bool = True) -> None:
+    def _close_microphone(self) -> None:
         if self._source is not None:
             self._source.stop()
             self._source = None
             self._source_device = None
+        self._source_id = None
+
+    def _watch_microphone(self) -> None:
+        """Every second while listening: a microphone that has sent nothing
+        for NO_SOUND_SECONDS, not even silence, was unplugged or switched
+        off; LEVAx listens through the one the Mac uses now."""
+        if not self._mode:
+            self._microphone_watch.stop()
+            return
+        if time.monotonic() - self._heard_at < NO_SOUND_SECONDS:
+            return
+        if self._source is not None:
+            log("the microphone sends nothing; listening through the one the Mac uses now")
+        problem = self._problem
+        self._open_microphone()
+        if self._problem != problem:
+            self.changed.emit()
+
+    def _inputs_changed(self) -> None:
+        """A microphone came or went, or another was chosen in System
+        Settings: LEVAx listens through the Mac's choice."""
+        if not self._mode:
+            return
+        device = QMediaDevices.defaultAudioInput()
+        if self._source is not None and not device.isNull() and device.id() == self._source_id:
+            return
+        log("the Mac's microphone changed")
+        self._open_microphone()
+        if self._vad is not None:
+            self._vad.reset()
+        self._window = np.zeros(0, np.float32)
+        self._hearing_voice = False
+        self.changed.emit()
+
+    @Slot()
+    def stopListening(self, transcribe: bool = True) -> None:
+        self._close_microphone()
+        self._microphone_watch.stop()
         mode, self._mode = self._mode, ""
         if mode == "dictation" and transcribe and self._recorded:
             samples = np.concatenate(self._recorded)
@@ -620,11 +743,15 @@ class Speech(QObject):
         data = bytes(self._source_device.readAll())
         if not data:
             return
+        self._heard_at = time.monotonic()
         samples = to_float(data, self._source_format)
         rate = self._source_format.sampleRate()
         if not self._heard_sound:
             if np.any(samples):
                 self._heard_sound = True
+                if self._problem == "microphone":  # allowed now, or another microphone
+                    self._problem = ""
+                    self.changed.emit()
             else:
                 self._silent_for += samples.size / max(1, rate)
                 if self._silent_for > SILENT_SECONDS and self._problem != "microphone":

@@ -3,7 +3,8 @@
 from pathlib import Path
 
 import objc
-from AppKit import NSApplication, NSWindowTitleHidden
+from AppKit import (NSApplication, NSColor, NSGlassEffectView, NSViewHeightSizable, NSViewWidthSizable,
+                    NSVisualEffectView, NSWindowBelow, NSWindowTitleHidden)
 from Foundation import NSBundle
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QBrush, QIcon, QImage, QPainter, QPainterPath, QPixmap, QTransform
@@ -25,6 +26,59 @@ def hide_window_title(window) -> None:
     """Hide the title text in the transparent title bar; keep the traffic lights."""
     ns_view = objc.objc_object(c_void_p=int(window.winId()))
     ns_view.window().setTitleVisibility_(NSWindowTitleHidden)
+
+
+# The see-through themes' backgrounds, by window number: the view, and
+# the window's own opacity and colour, to give back when it goes
+_materials: dict[int, tuple] = {}
+
+# NSVisualEffectMaterialFullScreenUI: lets the colours of what is behind
+# through, frosted, and follows light and dark
+_BLUR_MATERIAL = 15
+
+
+def set_window_material(window, material: str) -> None:
+    """Show the desktop behind the window, under its transparent parts.
+
+    "blur" frosts it (NSVisualEffectView), "glass" shows it through
+    Liquid Glass (NSGlassEffectView), "none" takes either away. The view
+    goes behind Qt's own, in the window's frame, so the window's corners
+    still round it. Qt draws the rest: the window needs an alpha channel
+    (QQuickWindow.setDefaultAlphaBuffer) and a transparent colour.
+    """
+    ns_view = objc.objc_object(c_void_p=int(window.winId()))
+    ns_window = ns_view.window()
+    if ns_window is None:
+        return
+    number = ns_window.windowNumber()
+    old = _materials.pop(number, None)
+    if old is not None:
+        view, opaque, background = old
+        view.removeFromSuperview()
+        ns_window.setOpaque_(opaque)
+        ns_window.setBackgroundColor_(background)
+    if material not in ("blur", "glass"):
+        return
+    opaque, background = ns_window.isOpaque(), ns_window.backgroundColor()
+
+    content = ns_window.contentView()
+    frame = content.superview() or content
+    if material == "glass":
+        view = NSGlassEffectView.alloc().initWithFrame_(frame.bounds())
+        view.setStyle_(0)  # NSGlassEffectViewStyleRegular
+    else:
+        view = NSVisualEffectView.alloc().initWithFrame_(frame.bounds())
+        view.setMaterial_(_BLUR_MATERIAL)
+        view.setBlendingMode_(0)  # NSVisualEffectBlendingModeBehindWindow
+        view.setState_(1)  # NSVisualEffectStateActive: frosted even when another app is in front
+    view.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
+    if frame is content:
+        content.addSubview_positioned_relativeTo_(view, NSWindowBelow, None)
+    else:
+        frame.addSubview_positioned_relativeTo_(view, NSWindowBelow, content)
+    ns_window.setOpaque_(False)
+    ns_window.setBackgroundColor_(NSColor.clearColor())
+    _materials[number] = (view, opaque, background)
 
 
 def start_dictation() -> None:

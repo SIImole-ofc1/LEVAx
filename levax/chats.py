@@ -330,15 +330,16 @@ class ChatStore(QObject):
         self._show_messages()
 
     def addReply(self, chat_id: str, text: str, model: str, actions: list | None = None,
-                 thought: float = 0.0) -> None:
+                 thought: float = 0.0) -> float:
         """Adds LEVAx's reply to a chat, the open one or not, with what it
         did on the Mac ({kind, detail}), if anything, and how many seconds
-        the model thought before its first words."""
+        the model thought before its first words. Returns its time, which
+        names it; 0 if it wasn't added."""
         chat = self._find(chat_id)
         actions = [{"kind": str(action.get("kind", "")), "detail": str(action.get("detail", ""))}
                    for action in actions or [] if isinstance(action, dict)]
         if chat is None or not (text or actions):
-            return
+            return 0.0
         now = time.time()
         chat["messages"].append({"role": "assistant", "text": text, "time": now, "attachments": [],
                                  "model": model, **({"actions": actions} if actions else {}),
@@ -347,6 +348,23 @@ class ChatStore(QObject):
         self._save()
         if chat is self._current:
             self._show_messages()
+        return now
+
+    def removeReply(self, chat_id: str, when: float) -> bool:
+        """Takes back the reply added at that time, if it is still the
+        chat's last message: what a reply that failed had written, before
+        writing it afresh."""
+        chat = self._find(chat_id)
+        if chat is None or not chat["messages"]:
+            return False
+        last = chat["messages"][-1]
+        if last["role"] != "assistant" or last["time"] != when:
+            return False
+        chat["messages"].pop()
+        self._save()
+        if chat is self._current:
+            self._show_messages()
+        return True
 
     @Slot(str, str)
     def addNote(self, chat_id: str, text: str) -> None:
